@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Auditor FURIPS ADRES V4.0</title>
+  <meta name="description" content="Sistema auditor inteligente para validación y corrección de archivos FURIPS según Anexo Técnico ADRES Colombia."/>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter','sans-serif'], mono: ['JetBrains Mono','monospace'] },
+          colors: {
+            brand: { 50:'#eff6ff',100:'#dbeafe',200:'#bfdbfe',300:'#93c5fd',400:'#60a5fa',500:'#3b82f6',600:'#2563eb',700:'#1d4ed8',800:'#1e40af',900:'#1e3a8a' },
+            surface: { 900:'#0f172a',800:'#1e293b',700:'#334155',600:'#475569',500:'#64748b' }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; }
+    .gradient-bg { background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%); }
+    .glass { background: rgba(255,255,255,0.04); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.08); }
+    .drop-zone { border: 2px dashed rgba(96,165,250,0.4); transition: all 0.3s ease; }
+    .drop-zone:hover, .drop-zone.dragover { border-color: #60a5fa; background: rgba(96,165,250,0.08); }
+    .drop-zone.has-file { border-color: #34d399; border-style: solid; background: rgba(52,211,153,0.06); }
+    .console { background: #020617; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.7; }
+    .log-INFO    { color: #94a3b8; }
+    .log-ERROR   { color: #f87171; }
+    .log-ADVERTENCIA { color: #fbbf24; }
+    .pulse-ring { animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite; }
+    @keyframes pulse-ring { 0%{transform:scale(.95);box-shadow:0 0 0 0 rgba(59,130,246,.7)} 70%{transform:scale(1);box-shadow:0 0 0 10px rgba(59,130,246,0)} 100%{transform:scale(.95);box-shadow:0 0 0 0 rgba(59,130,246,0)} }
+    .step-active .step-circle { background: #3b82f6; box-shadow: 0 0 20px rgba(59,130,246,0.5); }
+    .step-done .step-circle   { background: #10b981; }
+    .step-circle { width:32px; height:32px; border-radius:50%; background:#334155; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; transition:all 0.4s; }
+    .fade-in { animation: fadeIn 0.4s ease; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+    .btn-primary { background: linear-gradient(135deg, #2563eb, #1d4ed8); transition: all 0.3s; }
+    .btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, #3b82f6, #2563eb); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(37,99,235,0.4); }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .stat-card { background: linear-gradient(135deg, rgba(30,41,59,0.8), rgba(15,23,42,0.8)); }
+    ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #1e293b; } ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+  </style>
+</head>
+<body class="gradient-bg min-h-screen text-slate-100">
+
+<!-- ═══════════════ HEADER ═══════════════ -->
+<header class="border-b border-slate-800 sticky top-0 z-50" style="background:rgba(15,23,42,0.95);backdrop-filter:blur(16px)">
+  <div class="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/30">
+        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+      </div>
+      <div>
+        <h1 class="text-lg font-bold text-white tracking-tight">Auditor FURIPS ADRES</h1>
+        <p class="text-xs text-slate-400 font-medium">V4.0 — Anexo Técnico Integrado</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <button id="btn-test-db" onclick="testDB()" class="flex items-center gap-2 px-3 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all hover:border-slate-600">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582 4 8 4"/></svg>
+        Probar BD
+      </button>
+      <div id="db-status" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium glass">
+        <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span class="text-slate-400">Base de datos</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ═══════════════ MAIN ═══════════════ -->
+<main class="max-w-7xl mx-auto px-6 py-8 space-y-8">
+
+  <!-- HERO -->
+  <div class="text-center space-y-3 py-4">
+    <h2 class="text-3xl font-extrabold bg-gradient-to-r from-blue-400 via-blue-300 to-cyan-400 bg-clip-text text-transparent">
+      Sistema de Auditoría Inteligente
+    </h2>
+    <p class="text-slate-400 text-sm max-w-xl mx-auto leading-relaxed">
+      Carga los archivos FURIPS y el Excel de glosas. El sistema validará, corregirá y reconstruirá las líneas según la <strong class="text-slate-300">Sección 3.5 del Anexo Técnico ADRES</strong>.
+    </p>
+  </div>
+
+  <!-- PASOS (indicador visual) -->
+  <div class="glass rounded-2xl p-6">
+    <div class="flex items-center justify-between relative">
+      <!-- Línea conectora -->
+      <div class="absolute top-4 left-0 right-0 h-0.5 bg-slate-700 z-0 mx-16"></div>
+
+      <div id="step-1" class="step-active flex flex-col items-center gap-2 z-10 cursor-default">
+        <div class="step-circle text-white">1</div>
+        <span class="text-xs font-medium text-slate-300 text-center">Cargar<br/>Archivos</span>
+      </div>
+      <div id="step-2" class="flex flex-col items-center gap-2 z-10 cursor-default">
+        <div class="step-circle text-slate-400">2</div>
+        <span class="text-xs font-medium text-slate-500 text-center">Procesar<br/>Glosas</span>
+      </div>
+      <div id="step-3" class="flex flex-col items-center gap-2 z-10 cursor-default">
+        <div class="step-circle text-slate-400">3</div>
+        <span class="text-xs font-medium text-slate-500 text-center">Validar<br/>& Corregir</span>
+      </div>
+      <div id="step-4" class="flex flex-col items-center gap-2 z-10 cursor-default">
+        <div class="step-circle text-slate-400">4</div>
+        <span class="text-xs font-medium text-slate-500 text-center">Descargar<br/>Resultados</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- UPLOAD SECTION -->
+  <div id="section-upload" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+    <!-- FURIPS 1 -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-blue-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">FURIPS 1</h3>
+          <p class="text-xs text-slate-500">102 columnas • Hospitalización</p>
+        </div>
+      </div>
+      <div id="dz-furips1" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-furips1').click()" ondragover="dragOver(event,'dz-furips1')" ondragleave="dragLeave('dz-furips1')" ondrop="dropFile(event,'dz-furips1','file-furips1')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-furips1" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.txt</p>
+      </div>
+      <input id="file-furips1" type="file" accept=".txt" class="hidden" onchange="onFileSelected(this, 'dz-furips1', 'label-furips1')"/>
+    </div>
+
+    <!-- FURIPS 2 -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-purple-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">FURIPS 2</h3>
+          <p class="text-xs text-slate-500">9 columnas • Procedimientos</p>
+        </div>
+      </div>
+      <div id="dz-furips2" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-furips2').click()" ondragover="dragOver(event,'dz-furips2')" ondragleave="dragLeave('dz-furips2')" ondrop="dropFile(event,'dz-furips2','file-furips2')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-furips2" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.txt</p>
+      </div>
+      <input id="file-furips2" type="file" accept=".txt" class="hidden" onchange="onFileSelected(this, 'dz-furips2', 'label-furips2')"/>
+    </div>
+
+    <!-- EXCEL GLOSAS -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-emerald-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">Excel de Glosas</h3>
+          <p class="text-xs text-slate-500">Código 2108 • Honorarios</p>
+        </div>
+      </div>
+      <div id="dz-excel" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-excel').click()" ondragover="dragOver(event,'dz-excel')" ondragleave="dragLeave('dz-excel')" ondrop="dropFile(event,'dz-excel','file-excel')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-excel" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.xlsx / .xls</p>
+      </div>
+      <input id="file-excel" type="file" accept=".xlsx,.xls" class="hidden" onchange="onFileSelected(this, 'dz-excel', 'label-excel')"/>
+    </div>
+  </div>
+
+  <!-- BOTÓN PRINCIPAL -->
+  <div class="flex justify-center">
+    <button id="btn-auditar" onclick="iniciarAuditoria()" disabled
+      class="btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 px-8 py-4 rounded-2xl text-white font-bold text-base shadow-xl transition-all">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+      Iniciar Auditoría
+    </button>
+  </div>
+
+  <!-- CONSOLA DE PROGRESO -->
+  <div id="section-console" class="hidden fade-in">
+    <div class="glass rounded-2xl overflow-hidden">
+      <div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="flex gap-1.5">
+            <span class="w-3 h-3 rounded-full bg-red-500/70"></span>
+            <span class="w-3 h-3 rounded-full bg-yellow-500/70"></span>
+            <span class="w-3 h-3 rounded-full bg-green-500/70"></span>
+          </div>
+          <span class="text-xs font-medium text-slate-400 font-mono">Auditor Pipeline — Log en tiempo real</span>
+        </div>
+        <div id="console-badge" class="flex items-center gap-1.5 text-xs text-blue-400 font-medium">
+          <span id="running-dot" class="w-2 h-2 rounded-full bg-blue-400 pulse-ring"></span>
+          Procesando...
+        </div>
+      </div>
+      <div id="console-log" class="console p-5 h-80 overflow-y-auto space-y-0.5">
+        <!-- Los logs aparecen aquí -->
+      </div>
+    </div>
+  </div>
+
+  <!-- RESULTADOS -->
+  <div id="section-results" class="hidden fade-in">
+    <div class="glass rounded-2xl p-6 space-y-6">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center">
+          <svg class="w-6 h-6 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-lg font-bold text-white">Auditoría Completada</h3>
+          <p class="text-xs text-slate-400">Los archivos están listos para descargar</p>
+        </div>
+      </div>
+
+      <!-- Stats -->
+      <div id="stats-grid" class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <!-- Generado por JS -->
+      </div>
+
+      <!-- Download buttons -->
+      <div class="flex flex-wrap gap-3">
+        <button id="btn-dl-furips2" onclick="descargar('furips2')"
+          class="flex items-center gap-2 px-5 py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-sm transition-all shadow-lg hover:shadow-purple-500/30">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+          FURIPS 2 Corregido (.txt)
+        </button>
+        <button id="btn-dl-reporte" onclick="descargar('reporte')"
+          class="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-all shadow-lg hover:shadow-emerald-500/30">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+          Reporte Excel (.xlsx)
+        </button>
+        <button onclick="resetearUI()"
+          class="flex items-center gap-2 px-5 py-3 rounded-xl glass hover:bg-slate-700 text-slate-300 font-semibold text-sm transition-all">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          Nueva Auditoría
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ERROR STATE -->
+  <div id="section-error" class="hidden fade-in">
+    <div class="glass rounded-2xl p-6 border border-red-500/20">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+          <svg class="w-6 h-6 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-lg font-bold text-red-400">Error en el Proceso</h3>
+          <p id="error-msg" class="text-sm text-slate-400 mt-1"></p>
+          <button onclick="resetearUI()" class="mt-3 px-4 py-2 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-300 text-sm font-medium transition-all">
+            Intentar de nuevo
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<!-- TOAST -->
+<div id="toast" class="fixed bottom-6 right-6 z-50 hidden">
+  <div id="toast-inner" class="px-4 py-3 rounded-xl glass text-sm font-medium shadow-2xl flex items-center gap-2 fade-in"></div>
+</div>
+
+<!-- ═══════════════ SCRIPTS ═══════════════ -->
+<script>
+  let currentJobId = null;
+  let sseSource    = null;
+  let uploadedFiles = { furips1: false, furips2: false, excel: false };
+
+  // ─── Drag & Drop ──────────────────────────────────────────────────
+  function dragOver(e, dzId) {
+    e.preventDefault();
+    document.getElementById(dzId).classList.add('dragover');
+  }
+  function dragLeave(dzId) {
+    document.getElementById(dzId).classList.remove('dragover');
+  }
+  function dropFile(e, dzId, inputId) {
+    e.preventDefault();
+    dragLeave(dzId);
+    const input = document.getElementById(inputId);
+    const dt = new DataTransfer();
+    dt.items.add(e.dataTransfer.files[0]);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  }
+  function onFileSelected(input, dzId, labelId) {
+    if (!input.files.length) return;
+    const file = input.files[0];
+    const dz   = document.getElementById(dzId);
+    const lbl  = document.getElementById(labelId);
+    dz.classList.add('has-file');
+    lbl.textContent = file.name;
+    lbl.classList.remove('text-slate-500');
+    lbl.classList.add('text-emerald-400', 'font-medium');
+    // Marcar archivo como listo
+    if (dzId === 'dz-furips1') uploadedFiles.furips1 = true;
+    if (dzId === 'dz-furips2') uploadedFiles.furips2 = true;
+    if (dzId === 'dz-excel')   uploadedFiles.excel   = true;
+    checkReadyToProcess();
+  }
+  function checkReadyToProcess() {
+    const ready = uploadedFiles.furips1 && uploadedFiles.furips2 && uploadedFiles.excel;
+    document.getElementById('btn-auditar').disabled = !ready;
+  }
+
+  // ─── Probar DB ────────────────────────────────────────────────────
+  async function testDB() {
+    const btn    = document.getElementById('btn-test-db');
+    const status = document.getElementById('db-status');
+    btn.disabled = true;
+    btn.textContent = 'Probando...';
+    try {
+      const res  = await fetch('/api/test-db');
+      const data = await res.json();
+      const dot  = status.querySelector('span:first-child');
+      const lbl  = status.querySelector('span:last-child');
+      if (data.ok) {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        lbl.className = 'text-emerald-400';
+        lbl.textContent = `BD Conectada (${data.tablas.length} tablas)`;
+        toast('✅ Conexión exitosa a la base de datos 441', 'success');
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-red-400';
+        lbl.className = 'text-red-400';
+        lbl.textContent = 'Error de conexión';
+        toast('❌ ' + data.mensaje, 'error');
+      }
+    } catch(e) {
+      toast('Error al contactar el servidor: ' + e.message, 'error');
+    }
+    btn.disabled = false;
+    btn.innerHTML = `<svg class="w-4 h-4 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582 4 8 4"/></svg>Probar BD`;
+  }
+
+  // ─── Iniciar Auditoría ────────────────────────────────────────────
+  async function iniciarAuditoria() {
+    const btn = document.getElementById('btn-auditar');
+    btn.disabled = true;
+    btn.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Subiendo archivos...`;
+
+    // 1. Subir archivos
+    const formData = new FormData();
+    formData.append('furips1', document.getElementById('file-furips1').files[0]);
+    formData.append('furips2', document.getElementById('file-furips2').files[0]);
+    formData.append('excel',   document.getElementById('file-excel').files[0]);
+
+    let uploadRes;
+    try {
+      const res = await fetch('/api/upload', { method: 'POST', body: formData });
+      uploadRes = await res.json();
+    } catch(e) {
+      mostrarError('Error al subir los archivos: ' + e.message);
+      resetearBtn(); return;
+    }
+
+    if (!uploadRes.ok) {
+      mostrarError(uploadRes.error || 'Error al subir archivos');
+      resetearBtn(); return;
+    }
+
+    currentJobId = uploadRes.job_id;
+    toast(`✓ Archivos subidos (job ${currentJobId})`, 'success');
+
+    // 2. Mostrar consola
+    document.getElementById('section-console').classList.remove('hidden');
+    document.getElementById('section-results').classList.add('hidden');
+    document.getElementById('section-error').classList.add('hidden');
+    document.getElementById('console-log').innerHTML = '';
+    setStep(2);
+
+    // 3. Iniciar proceso
+    btn.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Analizando...`;
+
+    const procRes = await fetch(`/api/process/${currentJobId}`, { method: 'POST' });
+    const procData = await procRes.json();
+    if (!procData.ok) {
+      mostrarError(procData.error || 'Error al iniciar proceso');
+      resetearBtn(); return;
+    }
+
+    // 4. Conectar SSE
+    escucharProgreso(currentJobId);
+  }
+
+  function escucharProgreso(jobId) {
+    if (sseSource) sseSource.close();
+    sseSource = new EventSource(`/api/progress/${jobId}`);
+    const consoleEl = document.getElementById('console-log');
+
+    sseSource.onmessage = function(e) {
+      const data = JSON.parse(e.data);
+
+      if (data.mensaje) {
+        // Entrada de log
+        const nivel = data.nivel || 'INFO';
+        const div = document.createElement('div');
+        div.className = `log-${nivel}`;
+        div.textContent = data.mensaje;
+        consoleEl.appendChild(div);
+        consoleEl.scrollTop = consoleEl.scrollHeight;
+      }
+
+      if (data.done) {
+        sseSource.close();
+        if (data.status === 'completed' && data.result) {
+          setStep(3);
+          setTimeout(() => { setStep(4); mostrarResultados(data.result); }, 600);
+        } else if (data.status === 'error') {
+          mostrarError(data.error || 'El proceso terminó con errores');
+        }
+        // Detener indicador con validación de existencia
+        const dot = document.getElementById('running-dot');
+        const badge = document.getElementById('console-badge');
+        if (dot) {
+          dot.classList.remove('pulse-ring');
+          dot.classList.add('bg-emerald-400');
+        }
+        if (badge) {
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> Finalizado`;
+        }
+        resetearBtn();
+      }
+    };
+
+    sseSource.onerror = function() {
+      sseSource.close();
+      agregarLog('⚠ Conexión SSE interrumpida', 'ADVERTENCIA');
+    };
+  }
+
+  function agregarLog(msg, nivel = 'INFO') {
+    const div = document.createElement('div');
+    div.className = `log-${nivel}`;
+    div.textContent = msg;
+    const el = document.getElementById('console-log');
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // ─── Resultados ───────────────────────────────────────────────────
+  function mostrarResultados(result) {
+    document.getElementById('section-results').classList.remove('hidden');
+    document.getElementById('section-error').classList.add('hidden');
+    const stats = result.resumen || {};
+    const grid = document.getElementById('stats-grid');
+    grid.innerHTML = '';
+    const items = [
+      { label: 'Facturas',     value: stats.facturas_procesadas || 0, color: 'blue',    icon: '🧾' },
+      { label: 'Líneas correg.', value: stats.lineas_corregidas || 0, color: 'purple',  icon: '✏️' },
+      { label: 'Errores',      value: stats.errores_validacion || 0,  color: 'red',     icon: '⚠️' },
+      { label: 'Advertencias', value: stats.advertencias || 0,        color: 'yellow',  icon: '💡' },
+    ];
+    items.forEach(item => {
+      grid.innerHTML += `
+        <div class="stat-card rounded-xl p-4 border border-slate-700/50">
+          <p class="text-2xl mb-1">${item.icon}</p>
+          <p class="text-2xl font-bold text-white">${item.value}</p>
+          <p class="text-xs text-slate-400 font-medium">${item.label}</p>
+        </div>`;
+    });
+    toast('✅ Auditoría completada exitosamente', 'success');
+  }
+
+  function mostrarError(msg) {
+    document.getElementById('section-error').classList.remove('hidden');
+    document.getElementById('section-results').classList.add('hidden');
+    document.getElementById('error-msg').textContent = msg;
+    toast('❌ ' + msg.slice(0, 80), 'error');
+  }
+
+  // ─── Descarga ─────────────────────────────────────────────────────
+  function descargar(tipo) {
+    if (!currentJobId) return;
+    window.location.href = `/api/download/${currentJobId}/${tipo}`;
+  }
+
+  // ─── Steps ────────────────────────────────────────────────────────
+  function setStep(n) {
+    for (let i = 1; i <= 4; i++) {
+      const el = document.getElementById(`step-${i}`);
+      el.classList.remove('step-active', 'step-done');
+      const circle = el.querySelector('.step-circle');
+      circle.classList.remove('text-white', 'text-slate-400');
+      if (i < n) { el.classList.add('step-done'); circle.innerHTML = '✓'; circle.classList.add('text-white'); }
+      else if (i === n) { el.classList.add('step-active'); circle.classList.add('text-white'); }
+      else { circle.classList.add('text-slate-400'); }
+    }
+  }
+
+  // ─── UI Helpers ───────────────────────────────────────────────────
+  function resetearBtn() {
+    const btn = document.getElementById('btn-auditar');
+    btn.disabled = false;
+    btn.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Iniciar Auditoría`;
+  }
+
+  function resetearUI() {
+    currentJobId = null;
+    uploadedFiles = { furips1: false, furips2: false, excel: false };
+    ['furips1','furips2','excel'].forEach(k => {
+      document.getElementById(`file-${k}`).value = '';
+      document.getElementById(`dz-${k}`).classList.remove('has-file','dragover');
+      const lbl = document.getElementById(`label-${k}`);
+      lbl.textContent = 'Arrastra o haz clic';
+      lbl.className = 'text-xs text-slate-500';
+    });
+    document.getElementById('section-console').classList.add('hidden');
+    document.getElementById('section-results').classList.add('hidden');
+    document.getElementById('section-error').classList.add('hidden');
+    document.getElementById('console-log').innerHTML = '';
+    document.getElementById('running-dot').className = 'w-2 h-2 rounded-full bg-blue-400 pulse-ring';
+    document.getElementById('console-badge').innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-400 pulse-ring"></span> Procesando...`;
+    setStep(1);
+    resetearBtn();
+    document.getElementById('btn-auditar').disabled = true;
+  }
+
+  function toast(msg, tipo = 'info') {
+    const el    = document.getElementById('toast');
+    const inner = document.getElementById('toast-inner');
+    inner.textContent = msg;
+    inner.className   = `px-4 py-3 rounded-xl text-sm font-medium shadow-2xl flex items-center gap-2 fade-in glass ${tipo === 'error' ? 'border border-red-500/30 text-red-300' : tipo === 'success' ? 'border border-emerald-500/30 text-emerald-300' : 'text-slate-300'}`;
+    el.classList.remove('hidden');
+    setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  // ─── Init ─────────────────────────────────────────────────────────
+  document.addEventListener('DOMContentLoaded', () => {
+    testDB();
+  });
+</script>
+</body>
+</html>
