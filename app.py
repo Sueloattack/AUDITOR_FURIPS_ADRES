@@ -108,6 +108,18 @@ def api_upload():
         ruta         = _guardar_upload(archivo, nombre_dest)
         rutas[nombre] = ruta
 
+    # --- Cargar Facturas PDF (Opcional) ---
+    job_invoice_dir = os.path.join(config.INVOICE_DIR, job_id)
+    os.makedirs(job_invoice_dir, exist_ok=True)
+    
+    pdfs = request.files.getlist('facturas_pdf')
+    conteo_pdfs = 0
+    for pdf in pdfs:
+        if pdf and pdf.filename.lower().endswith('.pdf'):
+            nombre_seguro = secure_filename(pdf.filename)
+            pdf.save(os.path.join(job_invoice_dir, nombre_seguro))
+            conteo_pdfs += 1
+
     with jobs_lock:
         jobs[job_id] = {
             "status":     "uploaded",
@@ -116,6 +128,7 @@ def api_upload():
             "error":      None,
             "created_at": datetime.now().isoformat(),
             "rutas":      rutas,
+            "invoice_dir": job_invoice_dir
         }
 
     return jsonify({"ok": True, "job_id": job_id, "rutas": {k: os.path.basename(v) for k, v in rutas.items()}})
@@ -150,7 +163,8 @@ def api_process(job_id: str):
                 ruta_furips1 = rutas["furips1"],
                 ruta_furips2 = rutas["furips2"],
                 salida_dir   = config.OUTPUT_DIR,
-                job_id       = job_id
+                job_id       = job_id,
+                invoice_dir  = job.get("invoice_dir")
             )
             with jobs_lock:
                 jobs[job_id]["status"] = "completed"

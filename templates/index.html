@@ -113,7 +113,7 @@
   </div>
 
   <!-- UPLOAD SECTION -->
-  <div id="section-upload" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+  <div id="section-upload" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
 
     <!-- FURIPS 1 -->
     <div class="glass rounded-2xl p-5 space-y-3">
@@ -170,6 +170,25 @@
         <p class="text-xs text-slate-600 mt-1">.xlsx / .xls</p>
       </div>
       <input id="file-excel" type="file" accept=".xlsx,.xls" class="hidden" onchange="onFileSelected(this, 'dz-excel', 'label-excel')"/>
+    </div>
+
+    <!-- FACTURAS PDF (NUEVO) -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-red-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">Facturas PDF</h3>
+          <p class="text-xs text-slate-500">Múltiples • Auditoría OCR</p>
+        </div>
+      </div>
+      <div id="dz-pdf" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-pdf').click()" ondragover="dragOver(event,'dz-pdf')" ondragleave="dragLeave('dz-pdf')" ondrop="dropFile(event,'dz-pdf','file-pdf')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-pdf" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.pdf</p>
+      </div>
+      <input id="file-pdf" type="file" accept=".pdf" multiple class="hidden" onchange="onFileSelected(this, 'dz-pdf', 'label-pdf')"/>
     </div>
   </div>
 
@@ -273,7 +292,7 @@
 <script>
   let currentJobId = null;
   let sseSource    = null;
-  let uploadedFiles = { furips1: false, furips2: false, excel: false };
+  let uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
 
   // ─── Drag & Drop ──────────────────────────────────────────────────
   function dragOver(e, dzId) {
@@ -288,23 +307,35 @@
     dragLeave(dzId);
     const input = document.getElementById(inputId);
     const dt = new DataTransfer();
-    dt.items.add(e.dataTransfer.files[0]);
+    if (input.multiple) {
+        for (let f of e.dataTransfer.files) dt.items.add(f);
+    } else {
+        dt.items.add(e.dataTransfer.files[0]);
+    }
     input.files = dt.files;
     input.dispatchEvent(new Event('change'));
   }
   function onFileSelected(input, dzId, labelId) {
     if (!input.files.length) return;
-    const file = input.files[0];
+    const files = input.files;
     const dz   = document.getElementById(dzId);
     const lbl  = document.getElementById(labelId);
     dz.classList.add('has-file');
-    lbl.textContent = file.name;
+    
+    if (files.length > 1) {
+        lbl.textContent = `${files.length} archivos seleccionados`;
+    } else {
+        lbl.textContent = files[0].name;
+    }
+    
     lbl.classList.remove('text-slate-500');
     lbl.classList.add('text-emerald-400', 'font-medium');
+    
     // Marcar archivo como listo
     if (dzId === 'dz-furips1') uploadedFiles.furips1 = true;
     if (dzId === 'dz-furips2') uploadedFiles.furips2 = true;
     if (dzId === 'dz-excel')   uploadedFiles.excel   = true;
+    if (dzId === 'dz-pdf')     uploadedFiles.pdf     = true;
     checkReadyToProcess();
   }
   function checkReadyToProcess() {
@@ -352,6 +383,11 @@
     formData.append('furips1', document.getElementById('file-furips1').files[0]);
     formData.append('furips2', document.getElementById('file-furips2').files[0]);
     formData.append('excel',   document.getElementById('file-excel').files[0]);
+    
+    const pdfFiles = document.getElementById('file-pdf').files;
+    for (let i = 0; i < pdfFiles.length; i++) {
+        formData.append('facturas_pdf', pdfFiles[i]);
+    }
 
     let uploadRes;
     try {
@@ -453,11 +489,16 @@
     const stats = result.resumen || {};
     const grid = document.getElementById('stats-grid');
     grid.innerHTML = '';
+    const facturas = stats.facturas_procesadas || 0;
+    const glosas = stats.glosas_analizadas || 0;
+    const exitos = stats.glosas_exitosas !== undefined ? stats.glosas_exitosas : Math.max(0, glosas - fallos);
+    const fallos = stats.errores_validacion || 0;
+
     const items = [
-      { label: 'Facturas',     value: stats.facturas_procesadas || 0, color: 'blue',    icon: '🧾' },
-      { label: 'Líneas correg.', value: stats.lineas_corregidas || 0, color: 'purple',  icon: '✏️' },
-      { label: 'Errores',      value: stats.errores_validacion || 0,  color: 'red',     icon: '⚠️' },
-      { label: 'Advertencias', value: stats.advertencias || 0,        color: 'yellow',  icon: '💡' },
+      { label: 'N° de Facturas', value: facturas, color: 'blue',   icon: '🧾' },
+      { label: 'N° de glosas',   value: glosas,   color: 'purple', icon: '✏️' },
+      { label: 'Éxitos',         value: exitos,   color: 'green',  icon: '✅' },
+      { label: 'Fallos',         value: fallos,   color: 'red',    icon: '❌' },
     ];
     items.forEach(item => {
       grid.innerHTML += `

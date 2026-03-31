@@ -19,9 +19,10 @@ BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR   = os.path.join(BASE_DIR, "uploads")
 BACKUP_DIR   = os.path.join(BASE_DIR, "backups")
 OUTPUT_DIR   = os.path.join(BASE_DIR, "outputs")
+INVOICE_DIR  = os.path.join(UPLOAD_DIR, "invoices")
 
 # Crear carpetas si no existen
-for _d in [UPLOAD_DIR, BACKUP_DIR, OUTPUT_DIR]:
+for _d in [UPLOAD_DIR, BACKUP_DIR, OUTPUT_DIR, INVOICE_DIR]:
     os.makedirs(_d, exist_ok=True)
 
 # ─── Configuración de archivos ───────────────────────────────────────

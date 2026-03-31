@@ -82,7 +82,16 @@ def generar_reporte(
     ws_err = wb.create_sheet("Errores Validación")
     _construir_hoja_errores(ws_err, errores_validacion)
 
-    wb.save(ruta_salida)
+    try:
+        wb.save(ruta_salida)
+    except PermissionError:
+        # Si el archivo está abierto, intentar guardar con un nombre alternativo
+        timestamp = datetime.now().strftime("%H%M%S")
+        base, ext = os.path.splitext(ruta_salida)
+        nueva_ruta = f"{base}_{timestamp}{ext}"
+        wb.save(nueva_ruta)
+        return nueva_ruta
+
     return ruta_salida
 
 

@@ -49,6 +49,7 @@ def leer_excel_glosas(filepath: str) -> List[Glosa]:
     col_factura = _encontrar_columna(df, _PATRONES_FACTURA)
     col_codigo  = _encontrar_columna(df, _PATRONES_CODIGO)
     col_desc    = _encontrar_columna(df, _PATRONES_DESC)
+    col_tipo    = _encontrar_columna(df, [r"tipo.*elemento", r"elemento"])
     
     # Columna secundaria por si el código viene incrustado en "Descripción Glosa" pero usamos "Anotación" para el texto
     col_desc_secun = _encontrar_columna(df, [r"descripci[oó]n.*glosa", r"texto.*glosa"])
@@ -71,6 +72,7 @@ def leer_excel_glosas(filepath: str) -> List[Glosa]:
             continue
 
         desc = str(row[col_desc]).strip() if col_desc else ""
+        tipo_elem = str(row[col_tipo]).strip() if col_tipo else ""
         
         # Lógica para extraer código:
         # 1. De la columna código dedicada
@@ -83,11 +85,16 @@ def leer_excel_glosas(filepath: str) -> List[Glosa]:
             if not codigo and col_desc_secun:
                 codigo = _extraer_codigo_de_desc(str(row[col_desc_secun]).strip())
 
+        # FILTRO ESTRICTO: Solo procesar código 2108 y Tipo Elemento == "Procedimientos"
+        if codigo != "2108" or tipo_elem.lower() != "procedimientos":
+            continue
+
         glosas.append(Glosa(
             factura      = factura,
             codigo_glosa = codigo,
             descripcion  = desc,
             fila_excel   = int(idx) + 2,  # +2 porque Excel empieza en 1 y hay header
+            datos_extra  = {"tipo_elemento": tipo_elem}
         ))
 
     return glosas

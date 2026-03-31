@@ -11,6 +11,7 @@ Flujo de clasificación:
 import re
 from typing import List, Dict, Optional, Any, Callable
 from schemas import furips2_schema as f2
+from services.parser import get_campo
 
 
 def _get_val(fila: list) -> int:
@@ -25,6 +26,7 @@ def clasificar_lineas_quirurgicas(
     codigo_soat: str,
     codigo_honorario_cirujano: str,
     buscar_renombre_fn: Callable,
+    codigo_reemplazar: str = None,
     log_fn: Callable = None,
 ) -> Dict[str, List[List[str]]]:
     """
@@ -34,7 +36,7 @@ def clasificar_lineas_quirurgicas(
     - Líneas con cantidad=0 y valor=0 → ignorar (son padres viejos)
     """
     categorias: Dict[str, List[List[str]]] = {
-        "esp": [], "ane": [], "ayu": [], "sal": [], "mat": []
+        "esp": [], "ane": [], "ayu": [], "sal": [], "mat": [], "misc": []
     }
     cod_soat_n = str(codigo_soat).strip()
     cod_h_n    = str(codigo_honorario_cirujano).strip()
@@ -51,16 +53,22 @@ def clasificar_lineas_quirurgicas(
         except:
             pass
 
-        # ¿Es el cirujano/especialista?
-        # En un FURIPS mal estructurado, el código puede ser el SOAT padre (16347)
-        # o el honorario (39007) con valor > 0. Ambos se tratan como cirujano.
-        if cod == cod_soat_n or cod == cod_h_n or cod == f"0{cod_h_n}":
-            categorias["esp"].append(fila)
-            if log_fn: log_fn(f"    [ESP]  [{cod}] ${val:,} → Cirujano/Especialista")
-            continue
-
         # Consultar renombres para identificar el resto
         renombre = buscar_renombre_fn(cod) if buscar_renombre_fn else None
+        
+        # Si es el código físico/reemplazo, pero el renombre dice que es ANESTESIA o SALA,
+        # NO lo tratamos como Especialista (Cirujano) para no duplicar bloques.
+        if cod == cod_h_n or (cod_r_n and cod == cod_r_n):
+             if renombre and renombre.get("tipo") in ["ane", "ayu", "sal", "mat"]:
+                 tipo = renombre.get("tipo")
+                 categorias[tipo].append(fila)
+                 if log_fn: log_fn(f"    [{tipo.upper():<3}] [{cod}] ${val:,} → Priorizado como {tipo} (Renombre)")
+                 continue
+             else:
+                 categorias["esp"].append(fila)
+                 if log_fn: log_fn(f"    [ESP]  [{cod}] ${val:,} → Especialista (Fisico o Reemplazo)")
+                 continue
+
         if renombre:
             tipo  = renombre.get("tipo", "desconocido")
             nombre = renombre.get("nombre_completo", cod)
@@ -68,9 +76,11 @@ def clasificar_lineas_quirurgicas(
                 categorias[tipo].append(fila)
                 if log_fn: log_fn(f"    [{tipo.upper():<3}] [{cod}] ${val:,} → {nombre}")
             else:
-                if log_fn: log_fn(f"    [???] [{cod}] tipo '{tipo}' no reconocido — ignorado")
+                categorias["misc"].append(fila)
+                if log_fn: log_fn(f"    [???] [{cod}] tipo '{tipo}' no reconocido — guardado en misc")
         else:
-            if log_fn: log_fn(f"    [SKIP] [{cod}] no está en renombres — se conserva sin tocar")
+            categorias["misc"].append(fila)
+            if log_fn: log_fn(f"    [SKIP] [{cod}] fuera de renombres — guardado en misc para no perderlo")
 
     return categorias
 
@@ -81,6 +91,7 @@ def organizar_bloques_originales(
     lineas_originales: List[List[str]],
     datos_honorario: Dict[str, Any],
     consecutivo_ini: int,
+    codigo_reemplazar: str = None,
     buscar_renombre_fn: Callable = None,
     log_fn: Callable = None,
 ) -> List[List[str]]:
@@ -108,28 +119,63 @@ def organizar_bloques_originales(
     if log_fn: log_fn(f"    Clasificando {len(lineas_originales)} líneas para bloque {codigo_padre} (Grupo {grupo_str})...")
 
     categorias = clasificar_lineas_quirurgicas(
-        lineas_originales, codigo_padre, cod_h, buscar_renombre_fn, log_fn
+        lineas_originales, codigo_padre, cod_h, buscar_renombre_fn, codigo_reemplazar, log_fn
     )
 
     especialistas = sorted(categorias["esp"], key=_get_val, reverse=True)
-    hijos = {k: sorted(v, key=_get_val, reverse=True) for k, v in categorias.items() if k != "esp"}
+    hijos = {k: sorted(v, key=_get_val, reverse=True) for k, v in categorias.items() if k not in ["esp", "misc"]}
+    misc  = categorias["misc"]
 
     if log_fn:
         for cat, items in categorias.items():
             if items:
                 log_fn(f"    => {cat.upper()}: {len(items)} línea(s)")
 
+    datos_tarifa = datos_honorario.get("_tarifa_cache")  # puede venir pre-calculado
+
     if not especialistas:
-        if log_fn: log_fn("    ⚠ No se encontraron líneas de cirujano. Bloque no generado.")
-        return []
+        # Generación sintética del cirujano si hay componentes de apoyo
+        hay_hijos = any(v for v in hijos.values())
+        if hay_hijos and cod_h and datos_tarifa:
+            from services.furips2_processor import detectar_porcentaje
+            
+            map_prefijos = {
+                "ane": "anestesiologia", "ayu": "ayudantia",
+                "sal": "derechos_sala", "mat": "materiales"
+            }
+            
+            for cat, items in hijos.items():
+                if items:
+                    primer_hijo = items[0]
+                    prefijo_hijo = map_prefijos.get(cat, cat)
+                    val_hijo = _get_val(primer_hijo)
+                    
+                    pct_hijo, _ = detectar_porcentaje(val_hijo, datos_tarifa, prefijo=prefijo_hijo)
+                    v100_esp = int(float(str(datos_tarifa.get("especialista_100", 0) or 0).replace(",", ".")))
+                    val_cirujano = int(v100_esp * (pct_hijo / 100.0))
+                    
+                    fila_sintetica = list(primer_hijo)
+                    fila_sintetica[f2.IDX_CODIGO] = cod_h
+                    fila_sintetica[f2.IDX_VLR_TOTAL] = str(val_cirujano)
+                    fila_sintetica[f2.IDX_VLR_UNIT] = str(val_cirujano)
+                    try:
+                        fila_sintetica[f2.IDX_VLR_RECLAM] = str(val_cirujano)
+                    except IndexError:
+                        pass
+                    
+                    especialistas.append(fila_sintetica)
+                    if log_fn: log_fn(f"    ℹ Cirujano ausente. Inyectando línea sintética [{cod_h}] al {pct_hijo}% (${val_cirujano:,})")
+                    break
+
+        if not especialistas:
+            if log_fn: log_fn("    ⚠ No se encontraron líneas quirúrgicas para procesar el bloque.")
+            return []
 
     bloques_finales = []
     consecutivo     = consecutivo_ini
 
     # Para cada especialista buscamos los hijos que tienen el MISMO porcentaje
     # (el primer hijo compatible de cada categoría se asigna a este bloque)
-    datos_tarifa = datos_honorario.get("_tarifa_cache")  # puede venir pre-calculado
-
     for idx, esp_fila in enumerate(especialistas):
         esp_val  = _get_val(esp_fila)
         bloque_actual = []
@@ -210,14 +256,10 @@ def organizar_bloques_originales(
             log_fn(f"    ✓ Bloque {idx+1} generado ({len(bloque_actual)} filas), cirujano ${esp_val:,}")
         bloques_finales.extend(bloque_actual)
 
-    # D) Devolver a la factura cualquier línea hija recolectada que no haya encajado matemáticamente 
-    # en ningún cirujano (por ej. materiales 100% cobrados una sola vez, pero que vimos durante 
-    # el procesamiento de una cirugía al 50%).
-    for items in hijos.values():
-        for fila_sobrante in items:
-            bloques_finales.append(list(fila_sobrante))
-            if log_fn:
-                log_fn(f"    ⚠ Línea sobrante devuelta al FURIPS sin procesar: {fila_sobrante[f2.IDX_CODIGO]}")
+    # E) Devolver líneas 'misc' (desconocidas) para asegurar integridad
+    for fila_misc in misc:
+        bloques_finales.append(list(fila_misc))
+        if log_fn: log_fn(f"    ⚠ Línea desconocida conservada: {fila_misc[f2.IDX_CODIGO]}")
 
     return bloques_finales
 

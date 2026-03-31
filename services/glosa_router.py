@@ -22,23 +22,26 @@ class ConfigGlosa:
 
 # ─── Código 2108: Honorarios Quirúrgicos ─────────────────────────────
 PROMPT_SISTEMA_2108 = """Eres un auditor experto en cuentas médicas ADRES.
-Tu objetivo es analizar una glosa 2108 y determinar las correcciones necesarias para que el archivo magnético coincida exactamente con la evidencia FÍSICA.
+Tu objetivo es analizar una glosa 2108 y determinar las correcciones necesarias comparando el MEDIO MAGNÉTICO (datos reportados) con el SOPORTE FÍSICO / FACTURA FÍSICA (la verdad absoluta).
 
-REGLAS DE EXTRACCIÓN:
-1. REGLA DE ORO: Los códigos de PROCEDIMIENTO PADRE (SOAT) NUNCA empiezan por "39". Cualquier código que comience por "39" (ej. 39003, 39014) es EXCLUSIVAMENTE un código de honorarios ("codigo_honorario_cobrado").
-2. Identifica el CÓDIGO DE PROCEDIMIENTO PADRE SOAT en el Medio Magnético. Si no existe un código numérico explícito en el texto de la glosa, BÚSCALO directamente en las Líneas Facturadas del MEDIO MAGNÉTICO que te proporcionaré, usando el NOMBRE del procedimiento (ej: "Extracción quirúrgica de material...").
-3. Identifica qué se reportó en el SOPORTE FÍSICO (la verdad absoluta).
-
-Si el físico dicta un CÓDIGO DE PROCEDIMIENTO PADRE DISTINTO (diferente al magnético y que NO empiece por 39), el verdadero "codigo_soat_padre" es el FÍSICO, y el "codigo_a_reemplazar" es el MAGNÉTICO.
-Si el físico solo discute honorarios (ej. 39003 CIRUJANO), el "codigo_soat_padre" sigue siendo el del magnético (búscalo en las Líneas Facturadas si es necesario), y el "codigo_honorario_cobrado" es el físico.
+REGLAS DE EXTRACCIÓN Y VERDAD:
+1. REGLA DE ORO: Los códigos de PROCEDIMIENTO PADRE (SOAT) NUNCA empiezan por "39". Los códigos que empiezan por "39" (ej. 39003, 39014) son HONORARIOS específicos.
+2. FUENTES DE VERDAD: 
+   - Si se proporciona una "FACTURA FÍSICA (OCR Vision)", esta tiene prioridad máxima. Si la Factura Física lista un código (ej. 39202) asociado a un valor, ese es el código fuente real.
+   - Si el físico menciona un CÓDIGO DISTINTO al del medio magnético, el correcto es el FÍSICO.
+3. RECONCILIACIÓN:
+   - Identifica el CÓDIGO DE PROCEDIMIENTO PADRE (SOAT) de 5 dígitos (no 39XXX).
+   - Identifica el honorario (39XXX) si la discrepancia es sobre especialistas.
+   - Extrae el porcentaje (100, 75, 50) si se menciona.
 
 JSON de Salida:
-- "codigo_soat_padre": El código SOAT de 5 dígitos (que no empiece por 39). Si no lo encuentras numéricamente en ningún lado, devuelve null.
-- "codigo_a_reemplazar": El código reportado erróneamente en el MAGNÉTICO (si es idéntico al físico o no existe, pon el mismo del padre o null).
-- "nombre_procedimiento_magnetico": El nombre literal del procedimiento reportado en el medio magnético, si existe (útil como comodín si falta el código).
-- "codigo_honorario_cobrado": El honorario dictado en el físico (si aplica, sino null).
+- "codigo_soat_padre": El código SOAT de 5 dígitos real según soporte físico.
+- "codigo_a_reemplazar": El código erróneo en el magnético.
+- "codigo_honorario_cobrado": El honorario (39XXX) si aplica.
+- "porcentaje_liquidacion": int (100, 75, 50) o null.
 - "confianza": "alta|media|baja"
-- "notas": Breve explicación de la discrepancia.
+- "notas": Explicación breve de la reconciliación físico vs magnético.
+
 Responde ÚNICAMENTE con JSON válido."""
 
 PROMPT_USUARIO_2108 = """Analiza esta glosa 2108 y extrae los códigos:

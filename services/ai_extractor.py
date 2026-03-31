@@ -65,13 +65,15 @@ def _fallback_extraction(texto: str, error_context: str) -> dict:
     codigo_honorario = None
     
     # 1. Buscar honorario explícito (39XXX es el patrón estándar de especialista)
-    match_h = re.search(r"\b(39\d{3})\b", texto)
+    match_h = re.search(r"(?:evidencia|registra\s*\(*se\s*evidencia|f[íi]sico.*?registra).*?(39\d{3})", texto, re.IGNORECASE)
     if match_h:
         codigo_honorario = match_h.group(1)
+    else:
+        match_h = re.search(r"\b(39\d{3})\b", texto)
+        if match_h:
+            codigo_honorario = match_h.group(1)
 
     # 2. Buscar SOAT padre explícito
-    # En glosas de discrepancia, el primer SOAT suele ser el "magnético" (erróneo)
-    # y el segundo el "físico" (correcto). O viceversa. Intentamos capturar ambos.
     todos_soat = re.findall(r"\b((?:13|14|15|16|17|18|19|20|21)\d{3})\b", texto)
     
     if len(todos_soat) >= 2:
