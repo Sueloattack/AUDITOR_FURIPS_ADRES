@@ -1,0 +1,356 @@
+[INFO] --- Iniciando Auditoría Job test_full_v2 ---
+[INFO] 1. Se cargaron 16 glosas del Excel.
+[INFO] ▶ Glosa 1/16: Factura FECR289791 | Código 2108
+[INFO]   🔍 Factura física encontrada: 730010082601_FECR289791_FACTURA.pdf. Ejecutando OCR Vision...
+[INFO]   [OCR] Texto digital detectado (3206 caracteres). Usando modo Texto.
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   Grupo Quirúrgico: 9 | Componentes del grupo en BD: ['39007', '39107', '39120', '39211', '39303']
+[INFO]   • 50% detectado (ref: 263,300)
+[INFO]   2.5 Reordenando bloque quirúrgico (11 líneas originales)...
+[INFO]     Clasificando 11 líneas para bloque 16347 (Grupo 09)...
+[INFO]     [AYU] [39120] $72,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [ANE] [39107] $150,600 → Honorarios Anestesiólogo Grupo 09
+[INFO]     [ESP]  [16347] $263,300 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39107] $150,600 → Honorarios Anestesiólogo Grupo 09
+[INFO]     [AYU] [39120] $72,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [AYU] [39120] $144,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [ANE] [39107] $301,200 → Honorarios Anestesiólogo Grupo 09
+[INFO]     [MAT] [39303] $409,500 → Materiales de sutura y curación GRUPOS 07 - 08 - 09
+[INFO]     [SAL] [39211] $871,200 → Derechos de Sala de Cirugía Grupo 09
+[INFO]     [ESP]  [16347] $526,700 → Especialista (Fisico o Reemplazo)
+[INFO]     [ESP]  [16347] $263,300 → Especialista (Fisico o Reemplazo)
+[INFO]     => ESP: 3 línea(s)
+[INFO]     => ANE: 3 línea(s)
+[INFO]     => AYU: 3 línea(s)
+[INFO]     => SAL: 1 línea(s)
+[INFO]     => MAT: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $526,700 → 100% detectado (ref: 526,660)
+[INFO]     ✓ Bloque 1 generado (6 filas), cirujano $526,700
+[INFO]     Bloque 2: Cirujano $263,300 → 50% detectado (ref: 263,300)
+[INFO]     ✓ Bloque 2 generado (4 filas), cirujano $263,300
+[INFO]     Bloque 3: Cirujano $263,300 → 50% detectado (ref: 263,300)
+[INFO]     ✓ Bloque 3 generado (4 filas), cirujano $263,300
+[INFO]   ✓ Bloque reorganizado (14 líneas):
+[INFO]     OUT: [16347] IMPLANTE DE OSEOINTEGRACION → $0
+[INFO]     OUT: [39007] 16347-HONORARIOS CIRUJANO-GRUPO-09 → $526700
+[INFO]     OUT: [39107] 16347-HONORARIOS ANESTESIA-GRUPO-09 → $301200
+[INFO]     OUT: [39120] 16347-HONORARIOS AYUDANTIA-GRUPO-09 → $144000
+[INFO]     OUT: [39211] 16347-DERECHOS DE SALA-GRUPO-09 → $871200
+[INFO]     OUT: [39303] 16347-MATERIALES-GRUPO-09 → $409500
+[INFO]     OUT: [16347] IMPLANTE DE OSEOINTEGRACION → $0
+[INFO]     OUT: [39007] 16347-HONORARIOS CIRUJANO-GRUPO-09 → $263300
+[INFO]     OUT: [39107] 16347-HONORARIOS ANESTESIA-GRUPO-09 → $150600
+[INFO]     OUT: [39120] 16347-HONORARIOS AYUDANTIA-GRUPO-09 → $72000
+[INFO]     OUT: [16347] IMPLANTE DE OSEOINTEGRACION → $0
+[INFO]     OUT: [39007] 16347-HONORARIOS CIRUJANO-GRUPO-09 → $263300
+[INFO]     OUT: [39107] 16347-HONORARIOS ANESTESIA-GRUPO-09 → $150600
+[INFO]     OUT: [39120] 16347-HONORARIOS AYUDANTIA-GRUPO-09 → $72000
+[INFO]     Borrando 11 líneas e insertando 14 nuevas en pos 6630
+[INFO]   🤖 Confianza 'media' no es alta. Solicitando auditoría de seguridad a la IA...
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]     [SUBSANADO] IA Auditoría: Se inyectó el padre SOAT 16347 con cantidad 0 y valores 0, y aparece el honorario cirujano 39007 con el valor correcto 526700. También se conservan los demás componentes asociados sin duplicidades ilógicas. Estructura validada: padre SOAT 16347, honorario cirujano 39007.
+[INFO] ▶ Glosa 2/16: Factura FECR289791 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 16347 sobre código a reemplazar inferido 39007.
+[INFO]   ℹ Ya procesado: 16347.
+[INFO] ▶ Glosa 3/16: Factura FECR289791 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 16347 sobre código a reemplazar inferido 39007.
+[INFO]   ℹ Ya procesado: 16347.
+[INFO] ▶ Glosa 4/16: Factura FECR331225 | Código 2108
+[INFO]   🔍 Factura física encontrada: 730010082601_FECR331225_FACTURA.pdf. Ejecutando OCR Vision...
+[INFO]   [OCR] Texto digital detectado (2547 caracteres). Usando modo Texto.
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   Grupo Quirúrgico: 5 | Componentes del grupo en BD: ['39003', '39103', '39207', '39302']
+[INFO]   • 100% detectado (ref: 255,200)
+[INFO]   2.5 Reordenando bloque quirúrgico (4 líneas originales)...
+[INFO]     Clasificando 4 líneas para bloque 13212 (Grupo 05)...
+[INFO]     [SAL] [39207] $455,300 → Derechos de Sala de Cirugía Grupo 05
+[INFO]     [MAT] [39302] $186,200 → Materiales de sutura y curación GRUPOS 04 - 05 - 06
+[INFO]     [ESP]  [13212] $255,200 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39103] $166,800 → Honorarios Anestesiólogo Grupo 05
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     => SAL: 1 línea(s)
+[INFO]     => MAT: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $255,200 → 100% detectado (ref: 255,200)
+[INFO]     ✓ Bloque 1 generado (5 filas), cirujano $255,200
+[INFO]   ✓ Bloque reorganizado (5 líneas):
+[INFO]     OUT: [13212] EXTRACCION QUIRURGICA DE MATERIAL DE OST → $0
+[INFO]     OUT: [39003] 13212-HONORARIOS CIRUJANO-GRUPO-05 → $255200
+[INFO]     OUT: [39103] 13212-HONORARIOS ANESTESIA-GRUPO-05 → $166800
+[INFO]     OUT: [39207] 13212-DERECHOS DE SALA-GRUPO-05 → $455300
+[INFO]     OUT: [39302] 13212-MATERIALES-GRUPO-05 → $186200
+[INFO]     Borrando 4 líneas e insertando 5 nuevas en pos 4886
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 13212 aparece en el resultado.
+[INFO] ▶ Glosa 5/16: Factura FECR332243 | Código 2108
+[INFO]   🔍 Factura física encontrada: 730010082601_FECR332243_FACTURA.pdf. Ejecutando OCR Vision...
+[INFO]   [OCR] Texto digital detectado (3525 caracteres). Usando modo Texto.
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 18213 sobre código a reemplazar inferido 39008.
+[INFO]   Grupo Quirúrgico: 10 | Componentes del grupo en BD: ['39008', '39108', '39121', '39212', '39304']
+[INFO]   • 50% detectado (ref: 342,100)
+[INFO]   2.5 Reordenando bloque quirúrgico (4 líneas originales)...
+[INFO]     Clasificando 4 líneas para bloque 18213 (Grupo 10)...
+[INFO]     [ESP]  [18213] $342,100 → Especialista (Fisico o Reemplazo)
+[INFO]     [MAT] [39304] $684,600 → Materiales de sutura y curación GRUPOS 10 - 11 - 12 - 13
+[INFO]     [AYU] [39121] $93,100 → Honorarios Ayudantía Quirúrgica Grupo 10
+[INFO]     [ANE] [39108] $196,400 → Honorarios Anestesiólogo Grupo 10
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     => AYU: 1 línea(s)
+[INFO]     => MAT: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $342,100 → 50% detectado (ref: 342,100)
+[INFO]     ✓ Bloque 1 generado (4 filas), cirujano $342,100
+[INFO]   ✓ Bloque reorganizado (4 líneas):
+[INFO]     OUT: [18213] SINOVECTOMIA CUALQUIER ARTICULACION  EX → $0
+[INFO]     OUT: [39008] 18213-HONORARIOS CIRUJANO-GRUPO-10 → $342100
+[INFO]     OUT: [39108] 18213-HONORARIOS ANESTESIA-GRUPO-10 → $196400
+[INFO]     OUT: [39121] 18213-HONORARIOS AYUDANTIA-GRUPO-10 → $93100
+[INFO]     Borrando 4 líneas e insertando 4 nuevas en pos 18
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 18213 aparece en el resultado.
+[INFO] ▶ Glosa 6/16: Factura FECR332243 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 13212 sobre código a reemplazar inferido 39003.
+[INFO]   Grupo Quirúrgico: 5 | Componentes del grupo en BD: ['39003', '39103', '39207', '39302']
+[INFO]   • 50% detectado (ref: 127,600)
+[INFO]   2.5 Reordenando bloque quirúrgico (2 líneas originales)...
+[INFO]     Clasificando 2 líneas para bloque 13212 (Grupo 05)...
+[INFO]     [ESP]  [13212] $127,600 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39103] $83,400 → Honorarios Anestesiólogo Grupo 05
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $127,600 → 50% detectado (ref: 127,600)
+[INFO]     ✓ Bloque 1 generado (3 filas), cirujano $127,600
+[INFO]   ✓ Bloque reorganizado (3 líneas):
+[INFO]     OUT: [13212] EXTRACCION QUIRURGICA DE MATERIAL DE OST → $0
+[INFO]     OUT: [39003] 13212-HONORARIOS CIRUJANO-GRUPO-05 → $127600
+[INFO]     OUT: [39103] 13212-HONORARIOS ANESTESIA-GRUPO-05 → $83400
+[INFO]     Borrando 2 líneas e insertando 3 nuevas en pos 13
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 13212 aparece en el resultado.
+[INFO] ▶ Glosa 7/16: Factura FECR332243 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 18216 sobre código a reemplazar inferido 39010.
+[INFO]   Grupo Quirúrgico: 12 | Componentes del grupo en BD: ['39010', '39110', '39123', '39214', '39304']
+[INFO]   • 100% detectado (ref: 855,000)
+[INFO]   2.5 Reordenando bloque quirúrgico (4 líneas originales)...
+[INFO]     Clasificando 4 líneas para bloque 18216 (Grupo 12)...
+[INFO]     [AYU] [39123] $233,400 → Honorarios Ayudantía Quirúrgica Grupo 12
+[INFO]     [ANE] [39110] $498,000 → Honorarios Anestesiólogo Grupo 12
+[INFO]     [SAL] [39214] $1,370,300 → Derechos de Sala de Cirugía Grupo 12
+[INFO]     [ESP]  [18216] $855,000 → Especialista (Fisico o Reemplazo)
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     => AYU: 1 línea(s)
+[INFO]     => SAL: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $855,000 → 100% detectado (ref: 855,000)
+[INFO]     ✓ Bloque 1 generado (5 filas), cirujano $855,000
+[INFO]   ✓ Bloque reorganizado (5 líneas):
+[INFO]     OUT: [18216] CONDROPLASTIA DE CODO  MUNECA  CADERA O → $0
+[INFO]     OUT: [39010] 18216-HONORARIOS CIRUJANO-GRUPO-12 → $855000
+[INFO]     OUT: [39110] 18216-HONORARIOS ANESTESIA-GRUPO-12 → $498000
+[INFO]     OUT: [39123] 18216-HONORARIOS AYUDANTIA-GRUPO-12 → $233400
+[INFO]     OUT: [39214] 18216-DERECHOS DE SALA-GRUPO-12 → $1370300
+[INFO]     Borrando 4 líneas e insertando 5 nuevas en pos 16
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 18216 aparece en el resultado.
+[INFO] ▶ Glosa 8/16: Factura FECR334719 | Código 2108
+[INFO]   🔍 Factura física encontrada: 730010082601_FECR334719_FACTURA.pdf. Ejecutando OCR Vision...
+[INFO]   [OCR] Texto digital detectado (4165 caracteres). Usando modo Texto.
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 13500 sobre código a reemplazar inferido 13640.
+[INFO]   [WARN] Se inyectó honorario físico 39107 que DIFIERE del normativo (39007) para el SOAT 13500.
+[INFO]   Grupo Quirúrgico: 9 | Componentes del grupo en BD: ['39007', '39107', '39120', '39211', '39303']
+[INFO]   • 100%
+[INFO]   2.5 Reordenando bloque quirúrgico (13 líneas originales)...
+[INFO]     Clasificando 13 líneas para bloque 13500 (Grupo 09)...
+[INFO]     [ANE] [39107] $301,200 → Priorizado como ane (Renombre)
+[INFO]     [AYU] [39120] $144,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [SAL] [39211] $871,200 → Derechos de Sala de Cirugía Grupo 09
+[INFO]     [MAT] [39303] $409,500 → Materiales de sutura y curación GRUPOS 07 - 08 - 09
+[INFO]     [ANE] [39107] $301,200 → Priorizado como ane (Renombre)
+[INFO]     [AYU] [39120] $144,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [SAL] [39211] $871,200 → Derechos de Sala de Cirugía Grupo 09
+[INFO]     [MAT] [39303] $409,500 → Materiales de sutura y curación GRUPOS 07 - 08 - 09
+[INFO]     [ANE] [39107] $150,600 → Priorizado como ane (Renombre)
+[INFO]     [AYU] [39120] $72,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [ESP]  [13500] $263,300 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39107] $150,600 → Priorizado como ane (Renombre)
+[INFO]     [AYU] [39120] $72,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 4 línea(s)
+[INFO]     => AYU: 4 línea(s)
+[INFO]     => SAL: 2 línea(s)
+[INFO]     => MAT: 2 línea(s)
+[INFO]     ✓ Bloque 1 generado (6 filas), cirujano $263,300
+[INFO]   ✓ Bloque reorganizado (6 líneas):
+[INFO]     OUT: [13500] DRENAJE CURETAJE SECUESTRECTOMIA  DE T → $0
+[INFO]     OUT: [39107] 13500-HONORARIOS CIRUJANO-GRUPO-09 → $263300
+[INFO]     OUT: [39107] 13500-HONORARIOS ANESTESIA-GRUPO-09 → $301200
+[INFO]     OUT: [39120] 13500-HONORARIOS AYUDANTIA-GRUPO-09 → $144000
+[INFO]     OUT: [39211] 13500-DERECHOS DE SALA-GRUPO-09 → $871200
+[INFO]     OUT: [39303] 13500-MATERIALES-GRUPO-09 → $409500
+[INFO]     Borrando 13 líneas e insertando 6 nuevas en pos 13346
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 13500 aparece en el resultado.
+[INFO] ▶ Glosa 9/16: Factura FECR334719 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Normalización: se preservó el padre del Excel 15103 y se interpretó 39003 como honorario físico.
+[INFO]   [WARN] Se inyectó honorario físico 39003 que DIFIERE del normativo (39005) para el SOAT 15103.
+[INFO]   Grupo Quirúrgico: 7 | Componentes del grupo en BD: ['39005', '39105', '39118', '39209', '39303']
+[INFO]   • 75% detectado (ref: 181,400)
+[INFO]   2.5 Reordenando bloque quirúrgico (7 líneas originales)...
+[INFO]     Clasificando 7 líneas para bloque 15103 (Grupo 07)...
+[INFO]     [ESP]  [15103] $185,700 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39105] $109,400 → Honorarios Anestesiólogo Grupo 07
+[INFO]     [AYU] [39118] $48,900 → Honorarios Ayudantía Quirúrgica Grupo 07
+[INFO]     [MAT] [39303] $409,500 → Materiales de sutura y curación GRUPOS 07 - 08 - 09
+[INFO]     [ESP]  [15103] $185,700 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39105] $109,400 → Honorarios Anestesiólogo Grupo 07
+[INFO]     [AYU] [39118] $48,900 → Honorarios Ayudantía Quirúrgica Grupo 07
+[INFO]     => ESP: 2 línea(s)
+[INFO]     => ANE: 2 línea(s)
+[INFO]     => AYU: 2 línea(s)
+[INFO]     => MAT: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $185,700 → 75% detectado (ref: 181,400)
+[INFO]     ✓ Bloque 1 generado (3 filas), cirujano $185,700
+[INFO]     Bloque 2: Cirujano $185,700 → 75% detectado (ref: 181,400)
+[INFO]     ✓ Bloque 2 generado (3 filas), cirujano $185,700
+[INFO]   ✓ Bloque reorganizado (6 líneas):
+[INFO]     OUT: [15103] DESBRIDAMIENTO POR LESION DE TEJIDOS PRO → $0
+[INFO]     OUT: [39003] 15103-HONORARIOS CIRUJANO-GRUPO-07 → $185700
+[INFO]     OUT: [39105] 15103-HONORARIOS ANESTESIA-GRUPO-07 → $109400
+[INFO]     OUT: [15103] DESBRIDAMIENTO POR LESION DE TEJIDOS PRO → $0
+[INFO]     OUT: [39003] 15103-HONORARIOS CIRUJANO-GRUPO-07 → $185700
+[INFO]     OUT: [39105] 15103-HONORARIOS ANESTESIA-GRUPO-07 → $109400
+[INFO]     Borrando 7 líneas e insertando 6 nuevas en pos 13322
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 15103 aparece en el resultado.
+[INFO] ▶ Glosa 10/16: Factura FECR334719 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   Grupo Quirúrgico: 9 | Componentes del grupo en BD: ['39007', '39107', '39120', '39211', '39303']
+[INFO]   • 100% detectado (ref: 526,660)
+[INFO]   2.5 Reordenando bloque quirúrgico (7 líneas originales)...
+[INFO]     Clasificando 7 líneas para bloque 13400 (Grupo 09)...
+[INFO]     [ESP]  [13400] $526,700 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39107] $263,300 → Honorarios Anestesiólogo Grupo 09
+[INFO]     [ANE] [39107] $301,200 → Honorarios Anestesiólogo Grupo 09
+[INFO]     [AYU] [39120] $144,000 → Honorarios Ayudantía Quirúrgica Grupo 09
+[INFO]     [SAL] [39211] $871,200 → Derechos de Sala de Cirugía Grupo 09
+[INFO]     [ESP]  [13400] $526,700 → Especialista (Fisico o Reemplazo)
+[INFO]     [ESP]  [13400] $263,300 → Especialista (Fisico o Reemplazo)
+[INFO]     => ESP: 3 línea(s)
+[INFO]     => ANE: 2 línea(s)
+[INFO]     => AYU: 1 línea(s)
+[INFO]     => SAL: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $526,700 → 100% detectado (ref: 526,660)
+[INFO]     ✓ Bloque 1 generado (5 filas), cirujano $526,700
+[INFO]     Bloque 2: Cirujano $526,700 → 100% detectado (ref: 526,660)
+[INFO]     ✓ Bloque 2 generado (2 filas), cirujano $526,700
+[INFO]     Bloque 3: Cirujano $263,300 → 50% detectado (ref: 263,300)
+[INFO]     ✓ Bloque 3 generado (2 filas), cirujano $263,300
+[INFO]   ✓ Bloque reorganizado (9 líneas):
+[INFO]     OUT: [13400] DRENAJE  CURETAJE  SECUESTRECTOMIA  DE F → $0
+[INFO]     OUT: [39007] 13400-HONORARIOS CIRUJANO-GRUPO-09 → $526700
+[INFO]     OUT: [39107] 13400-HONORARIOS ANESTESIA-GRUPO-09 → $301200
+[INFO]     OUT: [39120] 13400-HONORARIOS AYUDANTIA-GRUPO-09 → $144000
+[INFO]     OUT: [39211] 13400-DERECHOS DE SALA-GRUPO-09 → $871200
+[INFO]     OUT: [13400] DRENAJE  CURETAJE  SECUESTRECTOMIA  DE F → $0
+[INFO]     OUT: [39007] 13400-HONORARIOS CIRUJANO-GRUPO-09 → $526700
+[INFO]     OUT: [13400] DRENAJE  CURETAJE  SECUESTRECTOMIA  DE F → $0
+[INFO]     OUT: [39007] 13400-HONORARIOS CIRUJANO-GRUPO-09 → $263300
+[INFO]     Borrando 7 líneas e insertando 9 nuevas en pos 13348
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 13400 aparece en el resultado.
+[INFO] ▶ Glosa 11/16: Factura FECR334719 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   Grupo Quirúrgico: 12 | Componentes del grupo en BD: ['39010', '39110', '39123', '39214', '39304']
+[INFO]   • 75% detectado (ref: 607,800)
+[INFO]   2.5 Reordenando bloque quirúrgico (5 líneas originales)...
+[INFO]     Clasificando 5 líneas para bloque 13580 (Grupo 12)...
+[INFO]     [ESP]  [13580] $607,800 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39110] $354,000 → Honorarios Anestesiólogo Grupo 12
+[INFO]     [AYU] [39123] $165,900 → Honorarios Ayudantía Quirúrgica Grupo 12
+[INFO]     [SAL] [39214] $649,500 → Derechos de Sala de Cirugía Grupo 12
+[INFO]     [MAT] [39304] $486,800 → Materiales de sutura y curación GRUPOS 10 - 11 - 12 - 13
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     => AYU: 1 línea(s)
+[INFO]     => SAL: 1 línea(s)
+[INFO]     => MAT: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $607,800 → 75% detectado (ref: 607,800)
+[INFO]     ✓ Bloque 1 generado (6 filas), cirujano $607,800
+[INFO]   ✓ Bloque reorganizado (6 líneas):
+[INFO]     OUT: [13580] OSTEOSINTESIS EN TIBIA O PERONE → $0
+[INFO]     OUT: [39010] 13580-HONORARIOS CIRUJANO-GRUPO-12 → $607800
+[INFO]     OUT: [39110] 13580-HONORARIOS ANESTESIA-GRUPO-12 → $354000
+[INFO]     OUT: [39123] 13580-HONORARIOS AYUDANTIA-GRUPO-12 → $165900
+[INFO]     OUT: [39214] 13580-DERECHOS DE SALA-GRUPO-12 → $649500
+[INFO]     OUT: [39304] 13580-MATERIALES-GRUPO-12 → $486800
+[INFO]     Borrando 5 líneas e insertando 6 nuevas en pos 13380
+[INFO]     [SUBSANADO] Validación Algorítmica: El código 13580 aparece en el resultado.
+[INFO] ▶ Glosa 12/16: Factura FECR334719 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 13400 sobre código a reemplazar inferido 15103.
+[INFO]   ℹ Ya procesado: 13400.
+[INFO] ▶ Glosa 13/16: Factura FECR334719 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 13400 sobre código a reemplazar inferido 13640.
+[INFO]   ℹ Ya procesado: 13400.
+[INFO] ▶ Glosa 14/16: Factura FECR334719 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Ya procesado: 15103.
+[INFO] ▶ Glosa 15/16: Factura FECR335839 | Código 2108
+[INFO]   🔍 Factura física encontrada: 730010082601_FECR335839_FACTURA.pdf. Ejecutando OCR Vision...
+[INFO]   [OCR] Texto digital detectado (3226 caracteres). Usando modo Texto.
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   ℹ Priorizando código glosado del Excel 1313 sobre código a reemplazar inferido 21708.
+[INFO]   Grupo Quirúrgico: 22 | Componentes del grupo en BD: ['39014', '39114', '39127', '39218']
+[INFO]   • 50% detectado (ref: 842,100)
+[INFO]   2.5 Reordenando bloque quirúrgico (3 líneas originales)...
+[INFO]     Clasificando 3 líneas para bloque 1313 (Grupo 22)...
+[INFO]     [ESP]  [1313] $842,000 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39114] $583,900 → Honorarios Anestesiólogo Grupo especial 22
+[INFO]     [AYU] [39127] $229,700 → Honorarios Ayudantía Quirúrgica Grupo especial 22
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     => AYU: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $842,000 → 50% detectado (ref: 842,100)
+[INFO]     ✓ Bloque 1 generado (4 filas), cirujano $842,000
+[INFO]   ✓ Bloque reorganizado (4 líneas):
+[INFO]     OUT: [1313] UNO O MAS INTERSPACIOS CERVICAL TORAXICA → $0
+[INFO]     OUT: [39014] 1313-HONORARIOS CIRUJANO-GRUPO-22 → $842000
+[INFO]     OUT: [39114] 1313-HONORARIOS ANESTESIA-GRUPO-22 → $583900
+[INFO]     OUT: [39127] 1313-HONORARIOS AYUDANTIA-GRUPO-22 → $229700
+[INFO]     Borrando 3 líneas e insertando 4 nuevas en pos 14946
+[INFO]   🤖 Confianza 'media' no es alta. Solicitando auditoría de seguridad a la IA...
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]     [SUBSANADO] IA Auditoría: Se inyectó el padre SOAT 1313 con cantidad 0 y valores 0, y el honorario cirujano 39014 aparece asociado al bloque. No se evidencian duplicidades ilógicas en los componentes exigidos. Estructura validada: padre SOAT 1313, honorario cirujano 39014.
+[INFO] ▶ Glosa 16/16: Factura FECR335839 | Código 2108
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]   [WARN] Se inyectó honorario físico 39003 que DIFIERE del normativo (39009) para el SOAT 13640.
+[INFO]   Grupo Quirúrgico: 11 | Componentes del grupo en BD: ['39009', '39109', '39122', '39213', '39304']
+[INFO]   • Aproximado a 100% (ref: 255,200, cobrado: 383,500)
+[INFO]   2.5 Reordenando bloque quirúrgico (3 líneas originales)...
+[INFO]     Clasificando 3 líneas para bloque 13640 (Grupo 11)...
+[INFO]     [ESP]  [13640] $383,500 → Especialista (Fisico o Reemplazo)
+[INFO]     [ANE] [39109] $219,500 → Honorarios Anestesiólogo Grupo 11
+[INFO]     [AYU] [39122] $105,300 → Honorarios Ayudantía Quirúrgica Grupo 11
+[INFO]     => ESP: 1 línea(s)
+[INFO]     => ANE: 1 línea(s)
+[INFO]     => AYU: 1 línea(s)
+[INFO]     Bloque 1: Cirujano $383,500 → Aproximado a 100% (ref: 255,200, cobrado: 383,500)
+[INFO]     ✓ Bloque 1 generado (4 filas), cirujano $383,500
+[INFO]   ✓ Bloque reorganizado (4 líneas):
+[INFO]     OUT: [13640] INJERTO OSEO EN COLUMNA VERTEBRAL → $0
+[INFO]     OUT: [39003] 13640-HONORARIOS CIRUJANO-GRUPO-11 → $383500
+[INFO]     OUT: [39109] 13640-HONORARIOS ANESTESIA-GRUPO-11 → $219500
+[INFO]     OUT: [39122] 13640-HONORARIOS AYUDANTIA-GRUPO-11 → $105300
+[INFO]     Borrando 3 líneas e insertando 4 nuevas en pos 14950
+[INFO]   🤖 Confianza 'media' no es alta. Solicitando auditoría de seguridad a la IA...
+[INFO] HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO]     [SUBSANADO] IA Auditoría: Se inyectó el padre SOAT 13640 con cantidad 0 y valores 0, y el honorario cirujano 39003 aparece en las líneas resultantes. No se observan duplicidades ilógicas del componente exigido. Estructura validada: padre SOAT 13640, honorario cirujano 39003.
+[INFO]   ✓ FURIPS 2 guardado en: C:\laragon\www\PRUEBAS FURIPS 2\AUDITOR_FURIPS_ADRES\outputs\test_juanito\FURIPS2_corregido_test_full_v2.txt
+[INFO]   ✓ Reporte Excel guardado en: C:\laragon\www\PRUEBAS FURIPS 2\AUDITOR_FURIPS_ADRES\outputs\test_juanito\reporte_auditoria_test_full_v2.xlsx
+[INFO] === Auditoría completada. Job test_full_v2 ===

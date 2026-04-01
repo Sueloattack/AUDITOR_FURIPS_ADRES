@@ -63,25 +63,39 @@ def _fallback_extraction(texto: str, error_context: str) -> dict:
     """
     codigo_soat = None
     codigo_honorario = None
+
+    # 0. Patrones explícitos tipo "MAGNETICO 19402 / FISICO 39008"
+    m_pair = re.search(
+        r"MAGNETI\w*\s*[:\-]?\s*(\d{3,6}).{0,40}?FISI\w*\s*[:\-]?\s*(\d{3,6})",
+        texto,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if m_pair:
+        mag = m_pair.group(1)
+        fis = m_pair.group(2)
+        if re.fullmatch(r"(?:13|14|15|16|17|18|19|20|21)\d{3}", mag):
+            codigo_soat = mag
+        if re.fullmatch(r"39\d{3}", fis):
+            codigo_honorario = fis
     
     # 1. Buscar honorario explícito (39XXX es el patrón estándar de especialista)
     match_h = re.search(r"(?:evidencia|registra\s*\(*se\s*evidencia|f[íi]sico.*?registra).*?(39\d{3})", texto, re.IGNORECASE)
-    if match_h:
+    if match_h and not codigo_honorario:
         codigo_honorario = match_h.group(1)
     else:
         match_h = re.search(r"\b(39\d{3})\b", texto)
-        if match_h:
+        if match_h and not codigo_honorario:
             codigo_honorario = match_h.group(1)
 
     # 2. Buscar SOAT padre explícito
     todos_soat = re.findall(r"\b((?:13|14|15|16|17|18|19|20|21)\d{3})\b", texto)
     
-    if len(todos_soat) >= 2:
+    if len(todos_soat) >= 2 and not codigo_soat:
         # Heurística: Si dice "físico registra X" o "visto en soporte X", ese es el padre.
         # Por simplicidad, si hay dos, el segundo suele ser el "físico" en la redacción de ADRES.
         codigo_soat = todos_soat[1] 
         codigo_reemp = todos_soat[0]
-    elif len(todos_soat) == 1:
+    elif len(todos_soat) == 1 and not codigo_soat:
         codigo_soat = todos_soat[0]
         codigo_reemp = todos_soat[0]
     else:
@@ -115,7 +129,73 @@ def _fallback_extraction(texto: str, error_context: str) -> dict:
     }
 
 
-def auditar_resultado_final(glosa_desc: str, lineas_orig: list, lineas_fin: list) -> dict:
+def _inferir_codigos_estructura(lineas_fin: list):
+    """
+    Infiere código padre SOAT y código honorario cirujano desde las líneas resultantes.
+    """
+    cod_padre = ""
+    cod_honorario = ""
+
+    for fila in lineas_fin or []:
+        if not isinstance(fila, (list, tuple)) or len(fila) < 8:
+            continue
+
+        cod = str(fila[3]).strip()
+        desc = str(fila[4]).upper().strip()
+        try:
+            tipo = str(fila[2]).strip()
+            cant = int(float(fila[5] or 0))
+            val = int(float(fila[7] or 0))
+        except Exception:
+            tipo = ""
+            cant = -1
+            val = -1
+
+        if not cod_padre and tipo == "2" and cant == 0 and val == 0:
+            cod_padre = cod
+
+        if not cod_honorario and "HONORARIOS CIRUJANO" in desc:
+            cod_honorario = cod
+
+        if cod_padre and cod_honorario:
+            break
+
+    return cod_padre, cod_honorario
+
+
+def _normalizar_justificacion_revisor(
+    justificacion: str,
+    estado: str,
+    cod_padre: str,
+    cod_honorario: str,
+) -> str:
+    base = (justificacion or "").strip()
+    if not base:
+        base = "Sin justificación detallada de la auditoría IA."
+
+    # Compactar espacios para evitar textos largos/ruidosos.
+    base = re.sub(r"\s+", " ", base)
+
+    detalles = []
+    if cod_padre:
+        detalles.append(f"padre SOAT {cod_padre}")
+    if cod_honorario:
+        detalles.append(f"honorario cirujano {cod_honorario}")
+
+    if detalles:
+        etiqueta = "Estructura validada" if str(estado).upper() == "SUBSANADO" else "Estructura esperada"
+        base = f"{base} {etiqueta}: {', '.join(detalles)}."
+
+    return base
+
+
+def auditar_resultado_final(
+    glosa_desc: str,
+    lineas_orig: list,
+    lineas_fin: list,
+    expected_parent: str = "",
+    expected_honorario: str = "",
+) -> dict:
     import time
     from services.glosa_router import PROMPT_SISTEMA_REVISOR
     
@@ -140,7 +220,23 @@ def auditar_resultado_final(glosa_desc: str, lineas_orig: list, lineas_fin: list
             )
 
             raw = response.choices[0].message.content
-            return json.loads(raw)
+            resultado = json.loads(raw)
+
+            cod_padre_inf, cod_honorario_inf = _inferir_codigos_estructura(lineas_fin)
+            # Priorizar SIEMPRE los códigos esperados del flujo de negocio de la glosa actual.
+            # La factura puede contener múltiples bloques y el primer bloque no siempre corresponde
+            # al caso que está validando el auditor IA.
+            cod_padre = (expected_parent or "").strip() or cod_padre_inf
+            cod_honorario = (expected_honorario or "").strip() or cod_honorario_inf
+
+            resultado["justificacion"] = _normalizar_justificacion_revisor(
+                resultado.get("justificacion", ""),
+                resultado.get("estado", ""),
+                cod_padre,
+                cod_honorario,
+            )
+
+            return resultado
         except Exception as e:
             intentos += 1
             time.sleep(1)

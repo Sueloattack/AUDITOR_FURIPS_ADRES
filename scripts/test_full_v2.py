@@ -29,8 +29,9 @@ def run_test_full():
     ruta_f2 = "FURIPS2_123 - copia - copia.txt"
     salida_dir = os.path.join(config.OUTPUT_DIR, "test_juanito")
     
-    # Directorio de facturas es el raíz (donde están los PDFs actualmente)
-    invoice_dir = os.getcwd() 
+    # Directorio de facturas es la carpeta Pruebas
+    base_dir = os.getcwd()
+    invoice_dir = os.path.join(base_dir, "Pruebas")
     job_id = "test_full_v2"
 
     pipeline = AuditorPipeline(logger_cb=lambda msg, lvl: logging.info(msg))

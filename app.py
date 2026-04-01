@@ -18,6 +18,8 @@ from werkzeug.utils import secure_filename
 import config
 from pipeline import AuditorPipeline
 from database.db_connector import probar_conexion
+from services.furips_reacondicionador import reacondicionar_desde_excel
+from reports.excel_reporter import generar_reporte_reacondicionamiento
 
 # ─── App Setup ────────────────────────────────────────────────────────
 app = Flask(__name__)
@@ -144,12 +146,17 @@ def api_process(job_id: str):
         return jsonify({"ok": False, "error": "Job no encontrado"}), 404
     if job["status"] == "running":
         return jsonify({"ok": False, "error": "Ya está en ejecución"}), 409
+    if job["status"] != "reacondicionado":
+        return jsonify({"ok": False, "error": "Primero debes ejecutar el reacondicionamiento"}), 409
 
     with jobs_lock:
         jobs[job_id]["status"] = "running"
         jobs[job_id]["logs"]   = []
 
     rutas = job["rutas"]
+    rutas_reac = job.get("rutas_reacondicionadas") or {}
+    ruta_furips1_proc = rutas_reac.get("furips1", rutas["furips1"])
+    ruta_furips2_proc = rutas_reac.get("furips2", rutas["furips2"])
 
     def _run():
         def log_fn(msg: str, nivel: str = "INFO"):
@@ -160,8 +167,8 @@ def api_process(job_id: str):
             # Sincronizar con la firma: ruta_excel, ruta_furips1, ruta_furips2, salida_dir
             resultado = pipeline.ejecutar(
                 ruta_excel   = rutas["excel"],
-                ruta_furips1 = rutas["furips1"],
-                ruta_furips2 = rutas["furips2"],
+                ruta_furips1 = ruta_furips1_proc,
+                ruta_furips2 = ruta_furips2_proc,
                 salida_dir   = config.OUTPUT_DIR,
                 job_id       = job_id,
                 invoice_dir  = job.get("invoice_dir")
@@ -178,6 +185,72 @@ def api_process(job_id: str):
     hilo = threading.Thread(target=_run, daemon=True)
     hilo.start()
     return jsonify({"ok": True, "job_id": job_id, "mensaje": "Proceso iniciado"})
+
+
+@app.route("/api/reacondicionar/<job_id>", methods=["POST"])
+def api_reacondicionar(job_id: str):
+    """Ejecuta el reacondicionamiento previo de FURIPS1/FURIPS2 usando Excel ADRES."""
+    with jobs_lock:
+        job = jobs.get(job_id)
+
+    if not job:
+        return jsonify({"ok": False, "error": "Job no encontrado"}), 404
+    if job["status"] in ("reacondicionando", "running"):
+        return jsonify({"ok": False, "error": "El job ya está en ejecución"}), 409
+
+    with jobs_lock:
+        jobs[job_id]["status"] = "reacondicionando"
+        jobs[job_id]["logs"] = []
+
+    rutas = job["rutas"]
+    body = request.get_json(silent=True) or {}
+    modo_target = str(body.get("modo_target") or body.get("modo") or "glosado").strip().lower()
+
+    def _run_reacond():
+        def log_fn(msg: str, nivel: str = "INFO"):
+            _agregar_log(job_id, msg, nivel)
+
+        try:
+            resultado_reac = reacondicionar_desde_excel(
+                ruta_excel=rutas["excel"],
+                ruta_furips1=rutas["furips1"],
+                ruta_furips2=rutas["furips2"],
+                salida_dir=config.OUTPUT_DIR,
+                job_id=job_id,
+                modo_target=modo_target,
+                logger_cb=log_fn,
+            )
+
+            ruta_rep_reac = os.path.abspath(
+                os.path.join(config.OUTPUT_DIR, f"reporte_reacondicionamiento_{job_id}.xlsx")
+            )
+            ruta_rep_reac = generar_reporte_reacondicionamiento(
+                resultado_reac.get("resumen_facturas", []),
+                ruta_rep_reac,
+                resultado_reac.get("resumen_control", {}),
+            )
+
+            with jobs_lock:
+                jobs[job_id]["status"] = "reacondicionado"
+                jobs[job_id]["rutas_reacondicionadas"] = {
+                    "furips1": resultado_reac.get("furips1_reacondicionado"),
+                    "furips2": resultado_reac.get("furips2_reacondicionado"),
+                }
+                jobs[job_id]["preprocess_result"] = {
+                    **resultado_reac,
+                    "reporte_reacondicionamiento": ruta_rep_reac,
+                }
+
+            log_fn("[REACOND] Reacondicionamiento terminado. Ya puedes iniciar auditoria.")
+        except Exception as e:
+            log_fn(f"[REACOND] ERROR CRITICO: {e}", "ERROR")
+            with jobs_lock:
+                jobs[job_id]["status"] = "error"
+                jobs[job_id]["error"] = str(e)
+
+    hilo = threading.Thread(target=_run_reacond, daemon=True)
+    hilo.start()
+    return jsonify({"ok": True, "job_id": job_id, "mensaje": "Reacondicionamiento iniciado"})
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -222,6 +295,16 @@ def api_progress(job_id: str):
                 yield f"data: {json.dumps(payload)}\n\n"
                 break
 
+            if job["status"] == "reacondicionado":
+                payload = {
+                    "done": True,
+                    "status": job["status"],
+                    "result": job.get("preprocess_result"),
+                    "error": job.get("error"),
+                }
+                yield f"data: {json.dumps(payload)}\n\n"
+                break
+
             time.sleep(0.4)
 
     return Response(
@@ -247,14 +330,29 @@ def api_download(job_id: str, file_type: str):
     with jobs_lock:
         job = jobs.get(job_id)
 
-    if not job or job["status"] != "completed":
+    if not job:
+        return jsonify({"ok": False, "error": "Resultado no disponible"}), 404
+
+    tipos_pre = {"furips1_reac", "furips2_reac", "reporte_reac"}
+    if file_type in tipos_pre and job["status"] not in ("reacondicionado", "running", "completed"):
+        return jsonify({"ok": False, "error": "Reacondicionamiento no disponible"}), 404
+
+    if file_type not in tipos_pre and job["status"] != "completed":
         return jsonify({"ok": False, "error": "Resultado no disponible"}), 404
 
     resultado = job.get("result", {})
+    preprocess = job.get("preprocess_result", {})
+
     if file_type == "furips2":
         ruta = resultado.get("furips2_corregido")
     elif file_type == "reporte":
         ruta = resultado.get("reporte_excel")
+    elif file_type == "furips1_reac":
+        ruta = preprocess.get("furips1_reacondicionado")
+    elif file_type == "furips2_reac":
+        ruta = preprocess.get("furips2_reacondicionado")
+    elif file_type == "reporte_reac":
+        ruta = preprocess.get("reporte_reacondicionamiento")
     else:
         return jsonify({"ok": False, "error": "Tipo de archivo desconocido"}), 400
 

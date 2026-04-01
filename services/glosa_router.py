@@ -107,6 +107,16 @@ Recibirás tres piezas de información:
 3. LÍNEAS RESULTANTES (el archivo después del algoritmo).
 
 Comprueba si tus indicaciones se cumplieron y si el código padre, honorario y todos los componentes exigidos aparecen en las LÍNEAS RESULTANTES con los valores apropiados y sin crear duplicidades ilógicas.
+
+DEFINICIONES OBLIGATORIAS (no confundir):
+- "Código padre SOAT" = procedimiento base del bloque (línea con cantidad 0 y valores 0 en FURIPS2 reconstruido).
+- "Código honorario cirujano" = código de la línea cuya descripción contiene "HONORARIOS CIRUJANO".
+- Si el honorario empieza por 39XXX, NO lo llames "código padre".
+
+REGLAS DE REDACCIÓN:
+- Tu justificación debe nombrar explícitamente ambos cuando existan: "padre SOAT XXXXX" y "honorario cirujano XXXXX".
+- No intercambies etiquetas entre padre y honorario.
+- Máximo 2 líneas.
 - Si el documento físico indica un "CIRUJANO" o un SOAT padre, verifica que se inyectó.
 - Si todo está correcto, estado es "SUBSANADO".
 - Si no está correcto, estado es "NO SUBSANADO". Justifica brevemente la razón y qué código faltó.

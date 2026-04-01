@@ -82,12 +82,12 @@ CODIGO_PADRE_CANTIDAD      = "0"
 CODIGO_PADRE_VALORES       = "0"
 
 # Formato estricto de descripción para líneas derivadas
-# f"{codigo_padre}-HONORARIOS CIRUJANO-GRUPO-{grupo:02d}"
-FORMATO_DESC_CIRUJANO   = "{cod_padre}-HONORARIOS CIRUJANO-GRUPO-{grupo}"
-FORMATO_DESC_ANESTESIA  = "{cod_padre}-HONORARIOS ANESTESIA-GRUPO-{grupo}"
-FORMATO_DESC_AYUDANTIA  = "{cod_padre}-HONORARIOS AYUDANTIA-GRUPO-{grupo}"
-FORMATO_DESC_SALA       = "{cod_padre}-DERECHOS DE SALA-GRUPO-{grupo}"
-FORMATO_DESC_MATERIALES = "{cod_padre}-MATERIALES-GRUPO-{grupo}"
+# f"{codigo_padre} HONORARIOS CIRUJANO GRUPO {grupo:02d}"
+FORMATO_DESC_CIRUJANO   = "{cod_padre} HONORARIOS CIRUJANO GRUPO {grupo}"
+FORMATO_DESC_ANESTESIA  = "{cod_padre} HONORARIOS ANESTESIA GRUPO {grupo}"
+FORMATO_DESC_AYUDANTIA  = "{cod_padre} HONORARIOS AYUDANTIA GRUPO {grupo}"
+FORMATO_DESC_SALA       = "{cod_padre} DERECHOS DE SALA GRUPO {grupo}"
+FORMATO_DESC_MATERIALES = "{cod_padre} MATERIALES GRUPO {grupo}"
 
 
 def get_nombre(idx: int) -> str:

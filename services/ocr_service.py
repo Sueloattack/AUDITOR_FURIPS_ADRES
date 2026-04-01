@@ -58,13 +58,62 @@ def convert_pdf_to_base64_images(pdf_path: str, max_pages: int = 1) -> List[str]
         logger.error(f"Error convirtiendo PDF a imagen: {e}")
         return []
 
+def extraer_texto_pdf(pdf_path: str, max_pages: int = 1) -> str:
+    """
+    Extrae el texto plano de las primeras N páginas del PDF.
+    """
+    if not os.path.exists(pdf_path):
+        return ""
+    try:
+        pdf = pdfium.PdfDocument(pdf_path)
+        extracted_text = ""
+        n_pages = len(pdf)
+        pages_to_process = min(n_pages, max_pages)
+
+        for i in range(pages_to_process):
+            page = pdf[i]
+            textpage = page.get_textpage()
+            text = textpage.get_text_bounded()
+            if text:
+                extracted_text += text + "\n"
+        
+        return extracted_text.strip()
+    except Exception as e:
+        logger.error(f"Error extrayendo texto del PDF: {e}")
+        return ""
+
 def extraer_datos_factura_vision(pdf_path: str) -> Dict:
     """
-    Lee la factura físicamente usando GPT-4o Vision y extrae detalles de servicios/materiales.
+    Lee la factura físicamente y extrae detalles de servicios/materiales.
+    Estrategia Híbrida: Intenta texto primero; si falla, usa Vision.
     """
-    imgs_b64 = convert_pdf_to_base64_images(pdf_path, max_pages=1) # Usualmente la pág 1 tiene todo
-    if not imgs_b64:
-        return {"error": "No se pudo procesar el PDF"}
+    # 1. Intentar extracción de texto plano (Económico)
+    texto_plano = extraer_texto_pdf(pdf_path, max_pages=1)
+    modo_vision = False
+    
+    if len(texto_plano) > 100:
+        logger.info(f"  [OCR] Texto digital detectado ({len(texto_plano)} caracteres). Usando modo Texto.")
+        content = [
+            {"type": "text", "text": f"Extrae los datos de este texto de factura digital:\n\n{texto_plano}"},
+        ]
+    else:
+        logger.info("  [OCR] No se detectó texto digital suficiente. Usando modo Vision (Imagen).")
+        modo_vision = True
+        imgs_b64 = convert_pdf_to_base64_images(pdf_path, max_pages=1)
+        if not imgs_b64:
+            return {"error": "No se pudo procesar el PDF ni extraer imágenes"}
+        
+        content = [
+            {"type": "text", "text": "Extrae los datos de esta factura (imagen):"},
+        ]
+        for b64 in imgs_b64:
+            content.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/jpeg;base64,{b64}",
+                    "detail": "low" if len(texto_plano) < 10 else "high" # Ajuste dinámico opcional
+                }
+            })
 
     cliente = _get_client()
     
@@ -86,23 +135,11 @@ Responde EXCLUSIVAMENTE en formato JSON."""
     try:
         messages = [
             {"role": "system", "content": prompt_sistema},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": "Extrae los datos de esta factura digital:"},
-                ]
-            }
+            {"role": "user", "content": content}
         ]
         
-        # Añadir las imágenes al prompt
-        for b64 in imgs_b64:
-            messages[1]["content"].append({
-                "type": "image_url",
-                "image_url": {"url": f"data:image/jpeg;base64,{b64}"}
-            })
-
         response = cliente.chat.completions.create(
-            model="gpt-4o", # Forzamos el uso de Vision de alto nivel
+            model=config.OPENAI_MODEL, # Dinámico desde .env
             messages=messages,
             response_format={"type": "json_object"},
             temperature=0.0
@@ -110,7 +147,7 @@ Responde EXCLUSIVAMENTE en formato JSON."""
 
         return json.loads(response.choices[0].message.content)
     except Exception as e:
-        logger.error(f"Error en Vision OCR: {e}")
+        logger.error(f"Error en Vision/Text OCR: {e}")
         return {"error": str(e)}
 
 def buscar_pdf_factura(directorio: str, numero_factura: str) -> Optional[str]:

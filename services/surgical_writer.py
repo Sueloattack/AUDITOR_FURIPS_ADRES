@@ -40,10 +40,12 @@ def clasificar_lineas_quirurgicas(
     }
     cod_soat_n = str(codigo_soat).strip()
     cod_h_n    = str(codigo_honorario_cirujano).strip()
+    cod_r_n    = str(codigo_reemplazar).strip() if codigo_reemplazar else None
 
     for fila in lineas:
         cod = fila[f2.IDX_CODIGO].strip()
         val = _get_val(fila)
+        desc = get_campo(fila, f2.IDX_DESCRIPCION).upper().strip()
 
         # Ignorar líneas padre vacías
         try:
@@ -58,7 +60,10 @@ def clasificar_lineas_quirurgicas(
         
         # Si es el código físico/reemplazo, pero el renombre dice que es ANESTESIA o SALA,
         # NO lo tratamos como Especialista (Cirujano) para no duplicar bloques.
-        if cod == cod_h_n or (cod_r_n and cod == cod_r_n):
+        if cod == cod_h_n or cod == cod_soat_n or (cod_r_n and cod == cod_r_n):
+             if cod == cod_h_n and "HONORARIOS CIRUJANO" in desc:
+                 if log_fn: log_fn(f"    [OMITIDO] [{cod}] línea de honorario ya estructurada, no se usa como especialista base")
+                 continue
              if renombre and renombre.get("tipo") in ["ane", "ayu", "sal", "mat"]:
                  tipo = renombre.get("tipo")
                  categorias[tipo].append(fila)
@@ -190,7 +195,12 @@ def organizar_bloques_originales(
         # A) Línea Padre ($0) — solo nombre del procedimiento, sin código de honorario
         desc_orig  = esp_fila[f2.IDX_DESCRIPCION].strip()
         desc_limpia = re.sub(r"^\d{4,6}\s+", "", desc_orig).strip()
-        if not desc_limpia or desc_limpia.startswith("-"):
+        if (
+            not desc_limpia
+            or desc_limpia.startswith("-")
+            or "HONORARIOS" in desc_limpia.upper()
+            or "-GRUPO-" in desc_limpia.upper()
+        ):
             desc_limpia = desc_proc
 
         padre_row = [

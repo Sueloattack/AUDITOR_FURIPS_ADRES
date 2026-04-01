@@ -194,10 +194,23 @@
 
   <!-- BOTÓN PRINCIPAL -->
   <div class="flex justify-center">
-    <button id="btn-auditar" onclick="iniciarAuditoria()" disabled
+    <button id="btn-reacondicionar" onclick="iniciarReacondicionamiento()" disabled
       class="btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 px-8 py-4 rounded-2xl text-white font-bold text-base shadow-xl transition-all">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-      Iniciar Auditoría
+      Reacondicionar
+    </button>
+    <button id="btn-auditar" onclick="iniciarAuditoria()" disabled
+      class="ml-3 btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 px-8 py-4 rounded-2xl text-white font-bold text-base shadow-xl transition-all">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+      Comenzar Auditoría
+    </button>
+  </div>
+
+  <div class="flex justify-center">
+    <button id="btn-dl-reporte-reac" onclick="descargar('reporte_reac')"
+      class="hidden mt-3 flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-sm transition-all shadow-lg">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+      Descargar Excel Reacondicionamiento
     </button>
   </div>
 
@@ -293,6 +306,7 @@
   let currentJobId = null;
   let sseSource    = null;
   let uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
+  let reacondicionadoOk = false;
 
   // ─── Drag & Drop ──────────────────────────────────────────────────
   function dragOver(e, dzId) {
@@ -340,7 +354,7 @@
   }
   function checkReadyToProcess() {
     const ready = uploadedFiles.furips1 && uploadedFiles.furips2 && uploadedFiles.excel;
-    document.getElementById('btn-auditar').disabled = !ready;
+    document.getElementById('btn-reacondicionar').disabled = !ready;
   }
 
   // ─── Probar DB ────────────────────────────────────────────────────
@@ -373,61 +387,90 @@
   }
 
   // ─── Iniciar Auditoría ────────────────────────────────────────────
-  async function iniciarAuditoria() {
-    const btn = document.getElementById('btn-auditar');
-    btn.disabled = true;
-    btn.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Subiendo archivos...`;
+  async function _subirArchivosSiNoExisteJob() {
+    if (currentJobId) return true;
 
-    // 1. Subir archivos
     const formData = new FormData();
     formData.append('furips1', document.getElementById('file-furips1').files[0]);
     formData.append('furips2', document.getElementById('file-furips2').files[0]);
-    formData.append('excel',   document.getElementById('file-excel').files[0]);
-    
+    formData.append('excel', document.getElementById('file-excel').files[0]);
+
     const pdfFiles = document.getElementById('file-pdf').files;
     for (let i = 0; i < pdfFiles.length; i++) {
-        formData.append('facturas_pdf', pdfFiles[i]);
+      formData.append('facturas_pdf', pdfFiles[i]);
     }
 
     let uploadRes;
     try {
       const res = await fetch('/api/upload', { method: 'POST', body: formData });
       uploadRes = await res.json();
-    } catch(e) {
+    } catch (e) {
       mostrarError('Error al subir los archivos: ' + e.message);
-      resetearBtn(); return;
+      return false;
     }
 
     if (!uploadRes.ok) {
       mostrarError(uploadRes.error || 'Error al subir archivos');
-      resetearBtn(); return;
+      return false;
     }
 
     currentJobId = uploadRes.job_id;
     toast(`✓ Archivos subidos (job ${currentJobId})`, 'success');
+    return true;
+  }
 
-    // 2. Mostrar consola
+  async function iniciarReacondicionamiento() {
+    const btnReac = document.getElementById('btn-reacondicionar');
+    const btnAud = document.getElementById('btn-auditar');
+    btnReac.disabled = true;
+    btnAud.disabled = true;
+    btnReac.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Reacondicionando...`;
+
+    const okSubida = await _subirArchivosSiNoExisteJob();
+    if (!okSubida) {
+      resetearBtn();
+      return;
+    }
+
     document.getElementById('section-console').classList.remove('hidden');
     document.getElementById('section-results').classList.add('hidden');
     document.getElementById('section-error').classList.add('hidden');
     document.getElementById('console-log').innerHTML = '';
     setStep(2);
 
-    // 3. Iniciar proceso
-    btn.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Analizando...`;
+    const res = await fetch(`/api/reacondicionar/${currentJobId}`, { method: 'POST' });
+    const data = await res.json();
+    if (!data.ok) {
+      mostrarError(data.error || 'Error al iniciar reacondicionamiento');
+      resetearBtn();
+      return;
+    }
+
+    escucharProgreso(currentJobId, 'reacond');
+  }
+
+  async function iniciarAuditoria() {
+    if (!currentJobId || !reacondicionadoOk) {
+      mostrarError('Primero debes completar el reacondicionamiento');
+      return;
+    }
+
+    const btnAud = document.getElementById('btn-auditar');
+    btnAud.disabled = true;
+    btnAud.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Auditando...`;
 
     const procRes = await fetch(`/api/process/${currentJobId}`, { method: 'POST' });
     const procData = await procRes.json();
     if (!procData.ok) {
-      mostrarError(procData.error || 'Error al iniciar proceso');
-      resetearBtn(); return;
+      mostrarError(procData.error || 'Error al iniciar auditoría');
+      resetearBtn();
+      return;
     }
 
-    // 4. Conectar SSE
-    escucharProgreso(currentJobId);
+    escucharProgreso(currentJobId, 'audit');
   }
 
-  function escucharProgreso(jobId) {
+  function escucharProgreso(jobId, etapa) {
     if (sseSource) sseSource.close();
     sseSource = new EventSource(`/api/progress/${jobId}`);
     const consoleEl = document.getElementById('console-log');
@@ -447,8 +490,13 @@
 
       if (data.done) {
         sseSource.close();
-        if (data.status === 'completed' && data.result) {
+        if (etapa === 'reacond' && data.status === 'reacondicionado') {
+          reacondicionadoOk = true;
           setStep(3);
+          toast('✓ Reacondicionamiento terminado. Ya puedes comenzar auditoría.', 'success');
+          document.getElementById('btn-auditar').disabled = false;
+          document.getElementById('btn-dl-reporte-reac').classList.remove('hidden');
+        } else if (etapa === 'audit' && data.status === 'completed' && data.result) {
           setTimeout(() => { setStep(4); mostrarResultados(data.result); }, 600);
         } else if (data.status === 'error') {
           mostrarError(data.error || 'El proceso terminó con errores');
@@ -539,14 +587,18 @@
 
   // ─── UI Helpers ───────────────────────────────────────────────────
   function resetearBtn() {
-    const btn = document.getElementById('btn-auditar');
-    btn.disabled = false;
-    btn.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Iniciar Auditoría`;
+    const btnReac = document.getElementById('btn-reacondicionar');
+    const btnAud = document.getElementById('btn-auditar');
+    btnReac.disabled = !(uploadedFiles.furips1 && uploadedFiles.furips2 && uploadedFiles.excel);
+    btnReac.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Reacondicionar`;
+    btnAud.disabled = !reacondicionadoOk;
+    btnAud.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Comenzar Auditoría`;
   }
 
   function resetearUI() {
     currentJobId = null;
-    uploadedFiles = { furips1: false, furips2: false, excel: false };
+    reacondicionadoOk = false;
+    uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
     ['furips1','furips2','excel'].forEach(k => {
       document.getElementById(`file-${k}`).value = '';
       document.getElementById(`dz-${k}`).classList.remove('has-file','dragover');
@@ -557,11 +609,13 @@
     document.getElementById('section-console').classList.add('hidden');
     document.getElementById('section-results').classList.add('hidden');
     document.getElementById('section-error').classList.add('hidden');
+    document.getElementById('btn-dl-reporte-reac').classList.add('hidden');
     document.getElementById('console-log').innerHTML = '';
     document.getElementById('running-dot').className = 'w-2 h-2 rounded-full bg-blue-400 pulse-ring';
     document.getElementById('console-badge').innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-400 pulse-ring"></span> Procesando...`;
     setStep(1);
     resetearBtn();
+    document.getElementById('btn-reacondicionar').disabled = true;
     document.getElementById('btn-auditar').disabled = true;
   }
 

@@ -1,6 +1,7 @@
 """
 Pipeline Principal — Orquestador del Auditor FURIPS ADRES V4.0.
 """
+import re
 import os
 import shutil
 import uuid
@@ -35,6 +36,8 @@ class AuditorPipeline:
         self.logger_cb = logger_cb
         self.errores = []
         self.correcciones = []
+        self.resultados_glosas = []
+        self.resultados_por_iden = {}
         self.procesados = set()
         self.ocr_cache = {}
         self.exitos = 0
@@ -44,6 +47,154 @@ class AuditorPipeline:
             self.logger_cb(mensaje, nivel)
         else:
             print(f"[{nivel}] {mensaje}")
+
+    def _registrar_resultado_glosa(
+        self,
+        glosa: Glosa,
+        estado: str,
+        codigo_padre: str = "",
+        codigo_honorario: str = "",
+        detalle: str = "",
+        repetida: bool = False,
+    ):
+        self.resultados_glosas.append({
+            "fila_excel": glosa.fila_excel,
+            "factura": glosa.factura,
+            "codigo_glosa": glosa.codigo_glosa,
+            "codigo_padre": codigo_padre,
+            "codigo_honorario": codigo_honorario,
+            "estado": estado,
+            "detalle": detalle,
+            "repetida": repetida,
+        })
+
+    def _obtener_valor_referencia(self, lineas_factura: List[List[str]], codigos: set) -> int:
+        valores = []
+        codigos_norm = {str(c).strip() for c in codigos if c and str(c).strip().lower() != "none"}
+        for fila in lineas_factura:
+            cod = get_campo(fila, f2.IDX_CODIGO).strip()
+            if cod not in codigos_norm:
+                continue
+            try:
+                valor = int(float(get_campo(fila, f2.IDX_VLR_TOTAL) or 0))
+            except Exception:
+                valor = 0
+            if valor > 0:
+                valores.append(valor)
+        return max(valores, default=0)
+
+    def _normalizar_codigos_extraidos(
+        self,
+        glosa: Glosa,
+        codigo_soat: str,
+        codigo_honorario: str,
+        codigo_reemp: str,
+        codigo_elemento_excel: str,
+        lineas_factura: List[List[str]],
+        año: str,
+    ):
+        codigo_soat = (codigo_soat or "").strip()
+        codigo_honorario = (codigo_honorario or "").strip()
+        codigo_reemp = (codigo_reemp or "").strip()
+        codigo_elemento_excel = (codigo_elemento_excel or "").strip()
+
+        datos_soat = obtener_datos_honorario(codigo_soat) if codigo_soat else None
+        datos_soat_excel = obtener_datos_honorario(codigo_elemento_excel) if codigo_elemento_excel else None
+
+        # Caso 0: la IA devuelve un honorario 39xxx como si fuera el padre, pero el Excel ya trae
+        # el procedimiento glosado y ese sí existe como SOAT padre en la BD.
+        if (
+            codigo_elemento_excel
+            and codigo_soat
+            and codigo_elemento_excel != codigo_soat
+            and datos_soat_excel
+            and re.fullmatch(r"39\d{3}", codigo_soat)
+        ):
+            codigo_honorario = codigo_honorario or codigo_soat
+            codigo_soat = codigo_elemento_excel
+            codigo_reemp = codigo_reemp or codigo_elemento_excel
+            datos_soat = datos_soat_excel
+            self.log(
+                f"  ℹ Normalización: se preservó el padre del Excel {codigo_elemento_excel} y se interpretó {codigo_honorario} como honorario físico."
+            )
+
+        # Caso 1: La IA invirtió padre y honorario. Ej: padre=39007, honorario=16347.
+        if codigo_honorario and codigo_honorario != codigo_soat:
+            datos_padre_desde_honorario = obtener_datos_honorario(codigo_honorario)
+            if not datos_soat and datos_padre_desde_honorario:
+                honorario_bd = str(datos_padre_desde_honorario.get("codigo_honorario", "")).strip()
+                if not honorario_bd or honorario_bd == codigo_soat:
+                    codigo_soat_original = codigo_soat
+                    codigo_soat = str(datos_padre_desde_honorario.get("codigo_soat") or codigo_honorario).strip()
+                    codigo_honorario = honorario_bd or codigo_soat_original
+                    if not codigo_reemp:
+                        codigo_reemp = codigo_soat_original
+                    datos_soat = datos_padre_desde_honorario
+                    self.log(
+                        f"  ℹ Normalización: se corrigió inversión padre/honorario en {glosa.factura} → padre {codigo_soat}, honorario {codigo_honorario}."
+                    )
+
+        # Caso 2: La IA reportó solo el honorario especialista como si fuera SOAT.
+        if not datos_soat and codigo_soat:
+            renombre = buscar_renombre(codigo_soat)
+            if renombre and renombre.get("tipo") == "esp":
+                valor_ref = self._obtener_valor_referencia(
+                    lineas_factura,
+                    {codigo_soat, codigo_honorario, codigo_reemp},
+                )
+                candidatos = buscar_soat_por_honorario(codigo_soat, valor_ref, año)
+                if candidatos:
+                    codigos_factura = {get_campo(f, f2.IDX_CODIGO).strip() for f in lineas_factura}
+                    elegido = next(
+                        (row for row in candidatos if str(row.get("codigo_soat", "")).strip() in codigos_factura),
+                        None,
+                    )
+                    if not elegido and len(candidatos) == 1:
+                        elegido = candidatos[0]
+                    if elegido:
+                        codigo_soat_original = codigo_soat
+                        codigo_soat = str(elegido.get("codigo_soat", "")).strip() or codigo_soat
+                        codigo_honorario = str(elegido.get("codigo_honorario", "")).strip() or codigo_soat_original
+                        if not codigo_reemp or codigo_reemp == codigo_soat_original:
+                            codigo_reemp = codigo_soat_original
+                        datos_soat = elegido
+                        self.log(
+                            f"  ℹ Normalización: el código {codigo_soat_original} se interpretó como honorario; se recuperó el padre {codigo_soat}."
+                        )
+
+        if datos_soat and not codigo_honorario:
+            codigo_honorario = str(datos_soat.get("codigo_honorario", "")).strip()
+
+        return codigo_soat, codigo_honorario, codigo_reemp
+
+    def _validar_bloque_minimo(
+        self,
+        lineas_factura: List[List[str]],
+        codigo_soat: str,
+        codigo_honorario: str,
+    ) -> bool:
+        tiene_padre = False
+        tiene_cirujano = not codigo_honorario
+
+        for fila in lineas_factura:
+            cod = get_campo(fila, f2.IDX_CODIGO).strip()
+            desc = get_campo(fila, f2.IDX_DESCRIPCION).strip().upper()
+            try:
+                cantidad = int(float(get_campo(fila, f2.IDX_CANTIDAD) or 0))
+            except Exception:
+                cantidad = 0
+            try:
+                valor_total = int(float(get_campo(fila, f2.IDX_VLR_TOTAL) or 0))
+            except Exception:
+                valor_total = 0
+
+            if cod == codigo_soat and cantidad == 0 and valor_total == 0:
+                tiene_padre = True
+
+            if codigo_honorario and cod == codigo_honorario and desc.startswith(f"{codigo_soat}-HONORARIOS CIRUJANO"):
+                tiene_cirujano = True
+
+        return tiene_padre and tiene_cirujano
 
     def ejecutar(self, ruta_excel: str, ruta_furips1: str, ruta_furips2: str, salida_dir: str = None, job_id: str = None, invoice_dir: str = None) -> dict:
         if not job_id:
@@ -70,11 +221,18 @@ class AuditorPipeline:
             try:
                 if not es_soportado(glosa.codigo_glosa):
                     self.log(f"  ⚠ Código {glosa.codigo_glosa} no soportado. Saltando.")
+                    self._registrar_resultado_glosa(
+                        glosa,
+                        "NO SOPORTADO",
+                        detalle=f"Código de glosa {glosa.codigo_glosa} no soportado por el pipeline.",
+                    )
                     continue
 
                 año, _ = buscar_factura_furips1(ruta_furips1, glosa.factura)
                 if not año:
                     año = "2024"
+
+                lineas_factura_actual = [f for f in todas_filas_f2 if get_campo(f, f2.IDX_FACTURA) == glosa.factura]
 
                 # 2.2 OCR: Buscar y procesar factura física
                 datos_pdf_str = ""
@@ -88,7 +246,9 @@ class AuditorPipeline:
                         self.ocr_cache[ruta_pdf] = datos_ocr
                     
                     if "error" not in datos_ocr:
-                        datos_pdf_str = f"\\n\\nFACTURA FÍSICA (Extraído vía OCR Vision):\\n{json.dumps(datos_ocr, indent=2)}"
+                        # Optimización de Contexto: Solo pasamos campos clave para no saturar tokens
+                        resumen_items = [f"{it.get('codigo')} - {it.get('descripcion')}" for it in datos_ocr.get('TABLA_DE_ITEMS', [])]
+                        datos_pdf_str = f"\\n\\nFACTURA FÍSICA (Resumen OCR):\\n" + "\\n".join(resumen_items[:40]) # Límite para ahorrar
                     else:
                         self.log(f"  ⚠ Error en OCR Vision: {datos_ocr.get('error')}", "WARN")
 
@@ -111,15 +271,54 @@ class AuditorPipeline:
                 codigo_soat = (datos_ia.get("codigo_soat_padre") or "").strip()
                 codigo_honorario = (datos_ia.get("codigo_honorario_cobrado") or "").strip()
                 codigo_reemp = (datos_ia.get("codigo_a_reemplazar") or "").strip()
+                codigo_elemento_excel = str(glosa.datos_extra.get("codigo_elemento", "")).strip()
+                descripcion_glosa = (glosa.descripcion or "").upper()
+                if codigo_elemento_excel:
+                    lineas_cod_excel = [
+                        fila for fila in lineas_factura_actual
+                        if get_campo(fila, f2.IDX_CODIGO).strip() == codigo_elemento_excel
+                    ]
+                    if lineas_cod_excel and codigo_reemp != codigo_elemento_excel:
+                        self.log(
+                            f"  ℹ Priorizando código glosado del Excel {codigo_elemento_excel} sobre código a reemplazar inferido {codigo_reemp or 'N/D'}."
+                        )
+                        codigo_reemp = codigo_elemento_excel
+
+                    codigos_factura_actual = {get_campo(f, f2.IDX_CODIGO).strip() for f in lineas_factura_actual}
+                    if (
+                        lineas_cod_excel
+                        and codigo_soat
+                        and codigo_soat not in codigos_factura_actual
+                        and codigo_elemento_excel in codigos_factura_actual
+                        and not re.fullmatch(r"39\d{3}", codigo_elemento_excel)
+                    ):
+                        self.log(
+                            f"  ℹ Ajuste de consistencia: SOAT IA '{codigo_soat}' no está en factura; se usa código del Excel '{codigo_elemento_excel}'."
+                        )
+                        codigo_soat = codigo_elemento_excel
+
+                if (
+                    "SIN CODIGO SOAT" in descripcion_glosa
+                    and not codigo_soat
+                    and not codigo_elemento_excel
+                    and not codigo_honorario
+                ):
+                    self.log("  ⚠ Glosa marcada como 'SIN CODIGO SOAT'. Se clasifica como NO SUBSANABLE para quirúrgicos.", "WARN")
+                    self._registrar_resultado_glosa(
+                        glosa,
+                        "NO SUBSANABLE",
+                        codigo_honorario=codigo_honorario,
+                        detalle="El soporte reporta ausencia de código SOAT; no es posible reconstruir bloque quirúrgico válido automáticamente.",
+                    )
+                    continue
 
                 # --- Lógica de Recuperación (Proceso Inverso) ---
                 if (not codigo_soat or codigo_soat.lower() == "none") and codigo_honorario:
                     self.log(f"  [INFO] SOAT faltante. Intentando recuperacion por honorario {codigo_honorario}...")
                     # Buscar el valor real del honorario en las filas ya cargadas (sin re-leer disco)
                     v_ref_busqueda = 0
-                    for fila_scan in todas_filas_f2:
-                        if (get_campo(fila_scan, f2.IDX_FACTURA) == glosa.factura
-                                and get_campo(fila_scan, f2.IDX_CODIGO).strip() == codigo_honorario):
+                    for fila_scan in lineas_factura_actual:
+                        if get_campo(fila_scan, f2.IDX_CODIGO).strip() == codigo_honorario:
                             try: v_ref_busqueda = int(float(get_campo(fila_scan, f2.IDX_VLR_TOTAL)))
                             except: pass
                             break
@@ -138,13 +337,38 @@ class AuditorPipeline:
                     else:
                         self.log(f"  ⚠ No se encontró ningún SOAT para el honorario {codigo_honorario} en la base de datos.", "WARN")
 
+                codigo_soat, codigo_honorario, codigo_reemp = self._normalizar_codigos_extraidos(
+                    glosa,
+                    codigo_soat,
+                    codigo_honorario,
+                    codigo_reemp,
+                    codigo_elemento_excel,
+                    lineas_factura_actual,
+                    año,
+                )
+
                 if not codigo_soat or codigo_soat.lower() == "none":
                     self.log(f"  ✗ Sin código SOAT para procesar. Ignorando factura.", "ERROR")
+                    self._registrar_resultado_glosa(
+                        glosa,
+                        "NO SUBSANADO",
+                        codigo_honorario=codigo_honorario,
+                        detalle="La extracción no permitió identificar un código padre SOAT válido.",
+                    )
                     continue
 
                 iden_proc = (glosa.factura, codigo_soat)
                 if iden_proc in self.procesados:
                     self.log(f"  ℹ Ya procesado: {codigo_soat}.")
+                    estado_previo = self.resultados_por_iden.get(iden_proc, "NO SUBSANADO")
+                    self._registrar_resultado_glosa(
+                        glosa,
+                        estado_previo,
+                        codigo_soat,
+                        codigo_honorario,
+                        detalle=f"Glosa repetida. Se reutilizó el resultado previo para el bloque {codigo_soat}.",
+                        repetida=True,
+                    )
                     continue
 
                 # --- Snapshot ANTES ---
@@ -155,30 +379,52 @@ class AuditorPipeline:
                     glosa, codigo_soat, codigo_honorario, codigo_reemp, todas_filas_f2, año, iden_proc
                 )
 
-                # --- Snapshot DESPUÉS y Revisión IA ---
+                # --- Estrategia de Validación Híbrida (Ahorro + Seguridad) ---
                 lineas_fact_despues = [f for f in todas_filas_f2 if get_campo(f, f2.IDX_FACTURA) == glosa.factura]
-                from services.ai_extractor import auditar_resultado_final
-                self.log(f"  🤖 Solicitando revisión heurística de IA...")
-                res_ia = auditar_resultado_final(glosa.descripcion, lineas_fact_antes, lineas_fact_despues)
+                subsanado_algo = self._validar_bloque_minimo(lineas_fact_despues, codigo_soat, codigo_honorario)
                 
-                estado = res_ia.get('estado', 'ERROR')
-                justificacion = res_ia.get('justificacion', '')
-                self.log(f"    [{estado}] {justificacion}")
+                # REGLA: Si la confianza de extracción fue ALTA, confiamos en la validación algorítmica.
+                # Si fue MEDIA/BAJA, usamos la IA para una segunda opinión (Seguridad ante Falsos Positivos).
+                confianza = datos_ia.get("confianza", "baja")
+                
+                if confianza == "alta" or not subsanado_algo:
+                    # Caso directo o fallo obvio
+                    estado = "SUBSANADO" if subsanado_algo else "NO SUBSANADO"
+                    justificacion = f"Validación Algorítmica: El código {codigo_soat} {'aparece' if subsanado_algo else 'no se encontró'} en el resultado."
+                else:
+                    # Caso de duda: Invocamos Auditoría de IA
+                    self.log(f"  🤖 Confianza '{confianza}' no es alta. Solicitando auditoría de seguridad a la IA...")
+                    from services.ai_extractor import auditar_resultado_final
+                    res_ia = auditar_resultado_final(
+                        glosa.descripcion,
+                        lineas_fact_antes,
+                        lineas_fact_despues,
+                        expected_parent=codigo_soat,
+                        expected_honorario=codigo_honorario,
+                    )
+                    estado = res_ia.get('estado', 'NO SUBSANADO')
+                    justificacion = f"IA Auditoría: {res_ia.get('justificacion', 'Sin detalles')}"
                 
                 if estado != "SUBSANADO":
                     self.errores.append({
                         "factura": glosa.factura,
                         "fila_num": glosa.fila_excel,
-                        "campo": "Revisión Final IA",
+                        "campo": "Validación Híbrida",
                         "valor": glosa.codigo_glosa,
                         "mensaje": f"[{estado}] {justificacion}",
                         "severidad": "ERROR"
                     })
-                else:
-                    self.exitos += 1
+
+                self.resultados_por_iden[iden_proc] = estado
+                self._registrar_resultado_glosa(
+                    glosa,
+                    estado,
+                    codigo_soat,
+                    codigo_honorario,
+                    justificacion,
+                )
                 
-                if res_ia.get('recomendacion'):
-                    self.log(f"    Nota: {res_ia.get('recomendacion')}")
+                self.log(f"    [{estado}] {justificacion}")
 
             except Exception as e:
                 self.errores.append({
@@ -189,6 +435,11 @@ class AuditorPipeline:
                     "mensaje": str(e),
                     "severidad": "CRÍTICO"
                 })
+                self._registrar_resultado_glosa(
+                    glosa,
+                    "ERROR",
+                    detalle=str(e),
+                )
                 self.log(f"  ✗ Error en {glosa.factura}: {str(e)}", "ERROR")
                 self.log(traceback.format_exc(), "DEBUG")
 
@@ -200,10 +451,14 @@ class AuditorPipeline:
         self.log(f"  ✓ FURIPS 2 guardado en: {ruta_salida_f2}")
 
         # 4. Reporte Excel (opcional, no debe bloquear la descarga)
+        glosas_exitosas = sum(1 for resultado in self.resultados_glosas if resultado.get("estado") == "SUBSANADO")
+        glosas_fallidas = len(self.resultados_glosas) - glosas_exitosas
         resumen_stats = {
             "facturas_procesadas" : len(set(g.factura for g in glosas)),
             "glosas_analizadas"   : len(glosas),
-            "glosas_exitosas"     : self.exitos,
+            "glosas_exitosas"     : glosas_exitosas,
+            "glosas_fallidas"     : glosas_fallidas,
+            "lineas_corregidas"   : len(self.correcciones),
             "errores_validacion"  : len(self.errores),
             "advertencias"        : 0,
             "archivos_generados"  : nombre_f2,
@@ -212,7 +467,7 @@ class AuditorPipeline:
         nombre_rep  = f"reporte_auditoria_{job_id}.xlsx"
         ruta_reporte = os.path.abspath(os.path.join(salida_dir, nombre_rep))
         try:
-            generar_reporte(self.correcciones, self.errores, resumen_stats, ruta_reporte)
+            generar_reporte(self.correcciones, self.errores, resumen_stats, ruta_reporte, self.resultados_glosas)
             self.log(f"  ✓ Reporte Excel guardado en: {ruta_reporte}")
         except Exception as ex_rep:
             self.log(f"  ⚠ Reporte Excel no generado: {ex_rep} (el FURIPS sí está disponible)", "WARN")
@@ -222,6 +477,7 @@ class AuditorPipeline:
             "status"             : "completed",
             "furips2_corregido"  : ruta_salida_f2,
             "reporte_excel"      : ruta_reporte,
+            "resumen"            : resumen_stats,
             "stats"              : resumen_stats,
         }
         self.log(f"=== Auditoría completada. Job {job_id} ===")
@@ -270,8 +526,18 @@ class AuditorPipeline:
         codigos_buscar   = set(codigos_directos)
 
         # Recolectar líneas de la factura
+        # Aislamiento por vecindad: limita componentes de grupo a los cercanos al bloque glosado
+        # para evitar contaminar con otros procedimientos de la misma factura.
+        anchors = []
+        for idx, fila in enumerate(lineas_factura):
+            c_f = get_campo(fila, f2.IDX_CODIGO).strip()
+            if c_f in codigos_directos or f"0{c_f}" in codigos_directos:
+                anchors.append(idx)
+
+        ventana_vecindad = 8
+
         lineas_err = []
-        for f in lineas_factura:
+        for idx, f in enumerate(lineas_factura):
             c_f = get_campo(f, f2.IDX_CODIGO).strip()
             if not c_f:
                 continue
@@ -281,8 +547,9 @@ class AuditorPipeline:
 
             # ¿Pertenece al mismo grupo quirúrgico en BD?
             if not es_quirurgico and c_f in codigos_del_grupo:
-                es_quirurgico = True
-                codigos_buscar.add(c_f)
+                if not anchors or min(abs(idx - a) for a in anchors) <= ventana_vecindad:
+                    es_quirurgico = True
+                    codigos_buscar.add(c_f)
 
             if es_quirurgico:
                 lineas_err.append(f)
