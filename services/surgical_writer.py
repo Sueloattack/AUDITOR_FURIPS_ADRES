@@ -61,8 +61,10 @@ def clasificar_lineas_quirurgicas(
         # Si es el código físico/reemplazo, pero el renombre dice que es ANESTESIA o SALA,
         # NO lo tratamos como Especialista (Cirujano) para no duplicar bloques.
         if cod == cod_h_n or cod == cod_soat_n or (cod_r_n and cod == cod_r_n):
-             if cod == cod_h_n and "HONORARIOS CIRUJANO" in desc:
-                 if log_fn: log_fn(f"    [OMITIDO] [{cod}] línea de honorario ya estructurada, no se usa como especialista base")
+             # Solo omitir si la línea YA TIENE la estructura completa (con GRUPO NN);
+             # si solo tiene "HONORARIOS CIRUJANO" sin GRUPO, necesita ser corregida.
+             if cod == cod_h_n and re.search(r"HONORARIOS CIRUJANO[\s\-]+GRUPO[\s\-]*\d+", desc, re.IGNORECASE):
+                 if log_fn: log_fn(f"    [OMITIDO] [{cod}] línea de honorario ya completamente estructurada con GRUPO, no se reutiliza")
                  continue
              if renombre and renombre.get("tipo") in ["ane", "ayu", "sal", "mat"]:
                  tipo = renombre.get("tipo")
@@ -279,6 +281,7 @@ def reemplazar_lineas_en_furips2(
     numero_factura: str,
     nuevas_lineas: List[List[str]],
     codigos_a_borrar: set,
+    indices_a_borrar: List[int] = None,
     log_fn: Callable = None,
 ) -> List[List[str]]:
     """
@@ -287,32 +290,42 @@ def reemplazar_lineas_en_furips2(
     """
     factura_norm = numero_factura.strip()
 
+    indices_explicitos = set(indices_a_borrar or [])
+
     # Identificar todos los índices a borrar
-    indices_a_borrar = set()
-    primer_indice    = None
+    indices_a_borrar_set = set()
+    primer_indice = None
 
-    for i, fila in enumerate(todas_las_filas):
-        if not fila or fila[f2.IDX_FACTURA].strip() != factura_norm:
-            continue
-        cod = fila[f2.IDX_CODIGO].strip()
-        if any(cod == c or cod == f"0{c}" or cod.endswith(c) for c in codigos_a_borrar):
-            indices_a_borrar.add(i)
-            if primer_indice is None:
-                primer_indice = i
-        # También limpiar líneas padre originales ($0 que ya existían)
-        else:
-            try:
-                if (fila[f2.IDX_TIPO].strip() == "2"
-                        and int(float(fila[f2.IDX_CANTIDAD] or 0)) == 0
-                        and int(float(fila[f2.IDX_VLR_TOTAL] or 0)) == 0
-                        and cod in codigos_a_borrar):
-                    indices_a_borrar.add(i)
+    if indices_explicitos:
+        for idx in sorted(indices_explicitos):
+            if 0 <= idx < len(todas_las_filas):
+                fila = todas_las_filas[idx]
+                if fila and fila[f2.IDX_FACTURA].strip() == factura_norm:
+                    indices_a_borrar_set.add(idx)
                     if primer_indice is None:
-                        primer_indice = i
-            except:
-                pass
+                        primer_indice = idx
+    else:
+        for i, fila in enumerate(todas_las_filas):
+            if not fila or fila[f2.IDX_FACTURA].strip() != factura_norm:
+                continue
+            cod = fila[f2.IDX_CODIGO].strip()
+            if any(cod == c or cod == f"0{c}" or cod.endswith(c) for c in codigos_a_borrar):
+                indices_a_borrar_set.add(i)
+                if primer_indice is None:
+                    primer_indice = i
+            else:
+                try:
+                    if (fila[f2.IDX_TIPO].strip() == "2"
+                            and int(float(fila[f2.IDX_CANTIDAD] or 0)) == 0
+                            and int(float(fila[f2.IDX_VLR_TOTAL] or 0)) == 0
+                            and cod in codigos_a_borrar):
+                        indices_a_borrar_set.add(i)
+                        if primer_indice is None:
+                            primer_indice = i
+                except:
+                    pass
 
-    if not indices_a_borrar or primer_indice is None:
+    if not indices_a_borrar_set or primer_indice is None:
         if log_fn: log_fn("    ⚠ No se encontraron líneas a reemplazar — FURIPS sin cambios")
         return todas_las_filas
 
@@ -321,7 +334,7 @@ def reemplazar_lineas_en_furips2(
         return todas_las_filas  # ← SALVAGUARDA CRÍTICA: nunca borrar si no hay qué insertar
 
     if log_fn:
-        log_fn(f"    Borrando {len(indices_a_borrar)} líneas e insertando {len(nuevas_lineas)} nuevas en pos {primer_indice}")
+        log_fn(f"    Borrando {len(indices_a_borrar_set)} líneas e insertando {len(nuevas_lineas)} nuevas en pos {primer_indice}")
 
     resultado       = []
     ya_insertadas   = False
@@ -331,7 +344,7 @@ def reemplazar_lineas_en_furips2(
             resultado.extend(nuevas_lineas)
             ya_insertadas = True
             continue
-        if i in indices_a_borrar:
+        if i in indices_a_borrar_set:
             continue
         resultado.append(fila)
 

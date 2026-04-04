@@ -40,6 +40,10 @@ JSON de Salida:
 - "codigo_honorario_cobrado": El honorario (39XXX) si aplica.
 - "porcentaje_liquidacion": int (100, 75, 50) o null.
 - "confianza": "alta|media|baja"
+- "fuente_padre": "excel|magnetico|fisico|bd|inferido"
+- "fuente_honorario": "magnetico|fisico|bd|inferido"
+- "evidencia_padre": Texto corto que justifique el padre elegido.
+- "evidencia_honorario": Texto corto que justifique el honorario elegido.
 - "notas": Explicación breve de la reconciliación físico vs magnético.
 
 Responde ÚNICAMENTE con JSON válido."""
@@ -53,6 +57,10 @@ Responde con este JSON exacto:
   "codigo_a_reemplazar": "XXXXX",
   "nombre_procedimiento_magnetico": "Texto literal aquí...",
   "codigo_honorario_cobrado": "XXXXX",
+    "fuente_padre": "fisico",
+    "fuente_honorario": "bd",
+    "evidencia_padre": "...",
+    "evidencia_honorario": "...",
   "confianza": "alta",
   "notas": "..."
 }}"""

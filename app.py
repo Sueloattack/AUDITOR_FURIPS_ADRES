@@ -56,6 +56,20 @@ def _agregar_log(job_id: str, mensaje: str, nivel: str = "INFO"):
             })
 
 
+def _formatear_duracion(segundos: float) -> str:
+    total = max(0, int(round(segundos)))
+    horas, resto = divmod(total, 3600)
+    minutos, segundos_final = divmod(resto, 60)
+    partes = []
+    if horas:
+        partes.append(f"{horas}h")
+    if minutos:
+        partes.append(f"{minutos}min")
+    if segundos_final or not partes:
+        partes.append(f"{segundos_final}seg")
+    return " ".join(partes)
+
+
 # ─────────────────────────────────────────────────────────────────────
 # RUTAS HTML
 # ─────────────────────────────────────────────────────────────────────
@@ -159,6 +173,8 @@ def api_process(job_id: str):
     ruta_furips2_proc = rutas_reac.get("furips2", rutas["furips2"])
 
     def _run():
+        inicio = time.perf_counter()
+        inicio_auditoria = time.perf_counter()
         def log_fn(msg: str, nivel: str = "INFO"):
             _agregar_log(job_id, msg, nivel)
 
@@ -173,9 +189,17 @@ def api_process(job_id: str):
                 job_id       = job_id,
                 invoice_dir  = job.get("invoice_dir")
             )
+            duracion_auditoria_seg = round(time.perf_counter() - inicio_auditoria, 2)
+            duracion_auditoria_humana = resultado.get("duracion_humana") or _formatear_duracion(duracion_auditoria_seg)
             with jobs_lock:
                 jobs[job_id]["status"] = "completed"
                 jobs[job_id]["result"] = resultado
+                jobs[job_id]["result"]["duracion_segundos"] = resultado.get("duracion_segundos") or duracion_auditoria_seg
+                jobs[job_id]["result"]["duracion_humana"] = duracion_auditoria_humana
+                jobs[job_id]["result"]["duracion_segundos_auditoria"] = duracion_auditoria_seg
+                jobs[job_id]["result"]["duracion_humana_auditoria"] = duracion_auditoria_humana
+                jobs[job_id]["result"]["duracion_humana_total_job"] = _formatear_duracion(time.perf_counter() - inicio)
+            log_fn(f"[AUDITORIA] Este proceso se demoro {duracion_auditoria_humana}")
         except Exception as e:
             log_fn(f"ERROR CRÍTICO: {e}", "ERROR")
             with jobs_lock:
@@ -207,6 +231,7 @@ def api_reacondicionar(job_id: str):
     modo_target = str(body.get("modo_target") or body.get("modo") or "glosado").strip().lower()
 
     def _run_reacond():
+        inicio = time.perf_counter()
         def log_fn(msg: str, nivel: str = "INFO"):
             _agregar_log(job_id, msg, nivel)
 
@@ -239,9 +264,10 @@ def api_reacondicionar(job_id: str):
                 jobs[job_id]["preprocess_result"] = {
                     **resultado_reac,
                     "reporte_reacondicionamiento": ruta_rep_reac,
+                    "duracion_humana": resultado_reac.get("duracion_humana") or _formatear_duracion(time.perf_counter() - inicio),
                 }
 
-            log_fn("[REACOND] Reacondicionamiento terminado. Ya puedes iniciar auditoria.")
+            log_fn(f"[REACOND] Reacondicionamiento terminado. Ya puedes iniciar auditoria. Tiempo total: {resultado_reac.get('duracion_humana') or _formatear_duracion(time.perf_counter() - inicio)}")
         except Exception as e:
             log_fn(f"[REACOND] ERROR CRITICO: {e}", "ERROR")
             with jobs_lock:
@@ -265,11 +291,11 @@ def api_progress(job_id: str):
     """
     def generar():
         ultimo_idx   = 0
-        max_espera   = 300   # timeout 5 min
-        tiempo_inicio = time.time()
+        max_inactividad = 60 * 60 * 2
+        ultimo_movimiento = time.time()
 
         while True:
-            if time.time() - tiempo_inicio > max_espera:
+            if time.time() - ultimo_movimiento > max_inactividad:
                 yield f"data: {json.dumps({'done': True, 'timeout': True})}\n\n"
                 break
 
@@ -284,6 +310,7 @@ def api_progress(job_id: str):
             for log in logs_nuevos:
                 yield f"data: {json.dumps(log)}\n\n"
                 ultimo_idx += 1
+                ultimo_movimiento = time.time()
 
             if job["status"] in ("completed", "error"):
                 payload = {
@@ -384,4 +411,4 @@ if __name__ == "__main__":
     print("  AUDITOR FURIPS ADRES V4.0")
     print("  http://localhost:5050")
     print("=" * 50)
-    app.run(host="0.0.0.0", port=5050, debug=True, threaded=True)
+    app.run(host="0.0.0.0", port=5050, debug=True, threaded=True, use_reloader=False)

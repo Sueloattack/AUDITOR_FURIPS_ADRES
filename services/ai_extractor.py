@@ -123,7 +123,12 @@ def _fallback_extraction(texto: str, error_context: str) -> dict:
         "codigo_a_reemplazar": codigo_reemp,
         "codigo_honorario_cobrado": codigo_honorario,
         "porcentaje_liquidacion": porcentaje,
-        "confianza": "baja (regex logic)",
+        "confianza": "baja",
+        "fuente_padre": "inferido",
+        "fuente_honorario": "inferido",
+        "evidencia_padre": f"Candidato regex: {codigo_soat or 'N/D'}",
+        "evidencia_honorario": f"Candidato regex: {codigo_honorario or 'N/D'}",
+        "requires_manual_review": True,
         "notas": f"Fallo IA: {error_context}",
         "raw": texto,
     }

@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 # ─── Paleta de colores ───────────────────────────────────────────────
 COLOR_HEADER   = "1E293B"   # Azul oscuro
 COLOR_CORRECTO = "D1FAE5"   # Verde claro
+COLOR_CORRECTO_DEBIL = "ECFCCB"   # Verde lima claro
 COLOR_ERROR    = "FEE2E2"   # Rojo claro
 COLOR_WARN     = "FEF9C3"   # Amarillo claro
 COLOR_BAND1    = "F8FAFC"   # Blanco grisáceo
@@ -153,9 +154,11 @@ def _construir_hoja_resultados_glosa(ws, resultados_glosas: List[dict]):
 
     for r, resultado in enumerate(resultados_glosas, start=2):
         estado = str(resultado.get("estado", "")).upper()
-        if estado == "SUBSANADO":
+        if estado in {"SUBSANADO", "SUBSANADO_FIRME"}:
             bg = COLOR_CORRECTO
-        elif estado in {"ERROR", "NO SUBSANADO"}:
+        elif estado == "SUBSANADO_DEBIL":
+            bg = COLOR_CORRECTO_DEBIL
+        elif estado in {"ERROR", "NO SUBSANADO", "NO_SUBSANADO", "NO_SUBSANABLE_AUTOMATICO"}:
             bg = COLOR_ERROR
         else:
             bg = COLOR_WARN
@@ -236,11 +239,10 @@ def generar_reporte_reacondicionamiento(
         "VALOR GLOSADO",
         "% DE GLOSA",
         "GLOSAS FACTURA",
-        "DECISION",
     ]
     _estilo_header(ws, 1, columnas)
 
-    anchos = [22, 20, 20, 20, 14, 16, 20]
+    anchos = [22, 20, 20, 20, 14, 16]
     for i, w in enumerate(anchos, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
@@ -262,11 +264,10 @@ def generar_reporte_reacondicionamiento(
         c5.number_format = xl_numbers.BUILTIN_FORMATS[10]  # 0.00%
 
         _celda(ws, r, 6, int(item.get("glosas_factura", 0) or 0), bg)
-        _celda(ws, r, 7, item.get("estado", ""), bg, bold=True)
 
     # Agrega nota de impresion para trazabilidad operativa.
     fila_nota = (len(resumen_facturas) if resumen_facturas else 0) + 3
-    ws.merge_cells(start_row=fila_nota, start_column=1, end_row=fila_nota, end_column=7)
+    ws.merge_cells(start_row=fila_nota, start_column=1, end_row=fila_nota, end_column=6)
     nota = ws.cell(
         row=fila_nota,
         column=1,

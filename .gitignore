@@ -7,3 +7,6 @@ outputs/
 *.egg-info/
 .venv/
 venv/
+Pruebas/*.zip
+~$*.xlsx
+tmp/*.xlsx

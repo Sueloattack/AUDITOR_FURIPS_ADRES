@@ -7,6 +7,7 @@ import shutil
 import uuid
 import traceback
 import json
+import time
 from datetime import datetime
 from typing import Callable, List, Dict, Any
 
@@ -22,6 +23,7 @@ from services.furips2_processor import (
 from services.surgical_writer import (
     organizar_bloques_originales, reemplazar_lineas_en_furips2
 )
+from services.glosa_2108_processor import Glosa2108Processor
 from database.db_connector import (
     obtener_datos_honorario, obtener_tarifa, buscar_soat_por_honorario,
     buscar_renombre, obtener_codigos_grupo
@@ -47,6 +49,19 @@ class AuditorPipeline:
             self.logger_cb(mensaje, nivel)
         else:
             print(f"[{nivel}] {mensaje}")
+
+    def _formatear_duracion(self, segundos: float) -> str:
+        total = max(0, int(round(segundos)))
+        horas, resto = divmod(total, 3600)
+        minutos, segundos_final = divmod(resto, 60)
+        partes = []
+        if horas:
+            partes.append(f"{horas}h")
+        if minutos:
+            partes.append(f"{minutos}min")
+        if segundos_final or not partes:
+            partes.append(f"{segundos_final}seg")
+        return " ".join(partes)
 
     def _registrar_resultado_glosa(
         self,
@@ -191,12 +206,17 @@ class AuditorPipeline:
             if cod == codigo_soat and cantidad == 0 and valor_total == 0:
                 tiene_padre = True
 
-            if codigo_honorario and cod == codigo_honorario and desc.startswith(f"{codigo_soat}-HONORARIOS CIRUJANO"):
+            # Aceptar tanto el formato antiguo con guión como el nuevo con espacio
+            if codigo_honorario and cod == codigo_honorario and (
+                f"{codigo_soat}-HONORARIOS CIRUJANO" in desc
+                or f"{codigo_soat} HONORARIOS CIRUJANO" in desc
+            ):
                 tiene_cirujano = True
 
         return tiene_padre and tiene_cirujano
 
     def ejecutar(self, ruta_excel: str, ruta_furips1: str, ruta_furips2: str, salida_dir: str = None, job_id: str = None, invoice_dir: str = None) -> dict:
+        inicio = time.perf_counter()
         if not job_id:
             job_id = str(uuid.uuid4())[:8]
         
@@ -213,6 +233,8 @@ class AuditorPipeline:
             return self._finalizar(job_id, salida_dir, ruta_furips2, {"error": str(e)}, "ERROR_EXCEL")
 
         todas_filas_f2 = parsear_furips(ruta_furips2, f2.NUM_COLUMNAS)
+        todas_filas_f2_original = [list(fila) for fila in todas_filas_f2]
+        procesador_2108 = Glosa2108Processor(log_fn=self.log)
 
         # 2. Procesar
         for i, glosa in enumerate(glosas, 1):
@@ -347,7 +369,7 @@ class AuditorPipeline:
                     año,
                 )
 
-                if not codigo_soat or codigo_soat.lower() == "none":
+                if glosa.codigo_glosa != "2108" and (not codigo_soat or codigo_soat.lower() == "none"):
                     self.log(f"  ✗ Sin código SOAT para procesar. Ignorando factura.", "ERROR")
                     self._registrar_resultado_glosa(
                         glosa,
@@ -357,16 +379,24 @@ class AuditorPipeline:
                     )
                     continue
 
-                iden_proc = (glosa.factura, codigo_soat)
+                clave_iden = {
+                    "codigo_soat": str(codigo_soat or "").strip(),
+                    "codigo_honorario": str(codigo_honorario or "").strip(),
+                    "codigo_elemento": str(codigo_elemento_excel or "").strip(),
+                    "codigo_reemplazo": str(codigo_reemp or "").strip(),
+                }
+                if not any(clave_iden.values()):
+                    clave_iden = {"fila_excel": f"fila-{glosa.fila_excel}"}
+                iden_proc = (glosa.factura, tuple(sorted(clave_iden.items())))
                 if iden_proc in self.procesados:
-                    self.log(f"  ℹ Ya procesado: {codigo_soat}.")
+                    self.log(f"  ℹ Ya procesado: {clave_iden}.")
                     estado_previo = self.resultados_por_iden.get(iden_proc, "NO SUBSANADO")
                     self._registrar_resultado_glosa(
                         glosa,
                         estado_previo,
                         codigo_soat,
                         codigo_honorario,
-                        detalle=f"Glosa repetida. Se reutilizó el resultado previo para el bloque {codigo_soat}.",
+                        detalle=f"Glosa repetida. Se reutilizó el resultado previo para el bloque {codigo_soat or codigo_honorario or codigo_elemento_excel}.",
                         repetida=True,
                     )
                     continue
@@ -374,38 +404,53 @@ class AuditorPipeline:
                 # --- Snapshot ANTES ---
                 lineas_fact_antes = [f for f in todas_filas_f2 if get_campo(f, f2.IDX_FACTURA) == glosa.factura]
 
-                # 2.4 Corregir
-                todas_filas_f2 = self._corregir_cirugia(
-                    glosa, codigo_soat, codigo_honorario, codigo_reemp, todas_filas_f2, año, iden_proc
-                )
-
-                # --- Estrategia de Validación Híbrida (Ahorro + Seguridad) ---
-                lineas_fact_despues = [f for f in todas_filas_f2 if get_campo(f, f2.IDX_FACTURA) == glosa.factura]
-                subsanado_algo = self._validar_bloque_minimo(lineas_fact_despues, codigo_soat, codigo_honorario)
-                
-                # REGLA: Si la confianza de extracción fue ALTA, confiamos en la validación algorítmica.
-                # Si fue MEDIA/BAJA, usamos la IA para una segunda opinión (Seguridad ante Falsos Positivos).
-                confianza = datos_ia.get("confianza", "baja")
-                
-                if confianza == "alta" or not subsanado_algo:
-                    # Caso directo o fallo obvio
-                    estado = "SUBSANADO" if subsanado_algo else "NO SUBSANADO"
-                    justificacion = f"Validación Algorítmica: El código {codigo_soat} {'aparece' if subsanado_algo else 'no se encontró'} en el resultado."
-                else:
-                    # Caso de duda: Invocamos Auditoría de IA
-                    self.log(f"  🤖 Confianza '{confianza}' no es alta. Solicitando auditoría de seguridad a la IA...")
-                    from services.ai_extractor import auditar_resultado_final
-                    res_ia = auditar_resultado_final(
-                        glosa.descripcion,
-                        lineas_fact_antes,
-                        lineas_fact_despues,
-                        expected_parent=codigo_soat,
-                        expected_honorario=codigo_honorario,
+                if glosa.codigo_glosa == "2108":
+                    resultado_2108 = procesador_2108.procesar(
+                        glosa,
+                        texto_enriquecido,
+                        todas_filas_f2_original,
+                        todas_filas_f2,
+                        año,
                     )
-                    estado = res_ia.get('estado', 'NO SUBSANADO')
-                    justificacion = f"IA Auditoría: {res_ia.get('justificacion', 'Sin detalles')}"
+                    todas_filas_f2 = resultado_2108.todas_filas_f2
+                    codigo_soat = resultado_2108.codigo_soat
+                    codigo_honorario = resultado_2108.codigo_honorario
+                    codigo_reemp = resultado_2108.codigo_reemplazar
+                    estado = resultado_2108.estado_detallado
+                    justificacion = resultado_2108.justificacion
+                    if resultado_2108.reglas_aplicadas:
+                        justificacion = f"{justificacion} | Reglas: {', '.join(resultado_2108.reglas_aplicadas)}"
+                else:
+                    # 2.4 Corregir
+                    todas_filas_f2 = self._corregir_cirugia(
+                        glosa, codigo_soat, codigo_honorario, codigo_reemp, todas_filas_f2, año, iden_proc
+                    )
+
+                    # --- Estrategia de Validación Híbrida (Ahorro + Seguridad) ---
+                    lineas_fact_despues = [f for f in todas_filas_f2 if get_campo(f, f2.IDX_FACTURA) == glosa.factura]
+                    subsanado_algo = self._validar_bloque_minimo(lineas_fact_despues, codigo_soat, codigo_honorario)
+                    
+                    # REGLA: Si la confianza de extracción fue ALTA, confiamos en la validación algorítmica.
+                    # Si fue MEDIA/BAJA, usamos la IA para una segunda opinión (Seguridad ante Falsos Positivos).
+                    confianza = datos_ia.get("confianza", "baja")
+                    
+                    if confianza == "alta" or not subsanado_algo:
+                        estado = "SUBSANADO" if subsanado_algo else "NO SUBSANADO"
+                        justificacion = f"Validación Algorítmica: El código {codigo_soat} {'aparece' if subsanado_algo else 'no se encontró'} en el resultado."
+                    else:
+                        self.log(f"  🤖 Confianza '{confianza}' no es alta. Solicitando auditoría de seguridad a la IA...")
+                        from services.ai_extractor import auditar_resultado_final
+                        res_ia = auditar_resultado_final(
+                            glosa.descripcion,
+                            lineas_fact_antes,
+                            lineas_fact_despues,
+                            expected_parent=codigo_soat,
+                            expected_honorario=codigo_honorario,
+                        )
+                        estado = res_ia.get('estado', 'NO SUBSANADO')
+                        justificacion = f"IA Auditoría: {res_ia.get('justificacion', 'Sin detalles')}"
                 
-                if estado != "SUBSANADO":
+                if estado not in {"SUBSANADO", "SUBSANADO_FIRME", "SUBSANADO_DEBIL"}:
                     self.errores.append({
                         "factura": glosa.factura,
                         "fila_num": glosa.fila_excel,
@@ -451,7 +496,10 @@ class AuditorPipeline:
         self.log(f"  ✓ FURIPS 2 guardado en: {ruta_salida_f2}")
 
         # 4. Reporte Excel (opcional, no debe bloquear la descarga)
-        glosas_exitosas = sum(1 for resultado in self.resultados_glosas if resultado.get("estado") == "SUBSANADO")
+        glosas_exitosas = sum(
+            1 for resultado in self.resultados_glosas
+            if resultado.get("estado") in {"SUBSANADO", "SUBSANADO_FIRME", "SUBSANADO_DEBIL"}
+        )
         glosas_fallidas = len(self.resultados_glosas) - glosas_exitosas
         resumen_stats = {
             "facturas_procesadas" : len(set(g.factura for g in glosas)),
@@ -480,6 +528,13 @@ class AuditorPipeline:
             "resumen"            : resumen_stats,
             "stats"              : resumen_stats,
         }
+        duracion_segundos = time.perf_counter() - inicio
+        duracion_humana = self._formatear_duracion(duracion_segundos)
+        resumen_stats["duracion_segundos"] = round(duracion_segundos, 2)
+        resumen_stats["duracion_humana"] = duracion_humana
+        resumen_final["duracion_segundos"] = round(duracion_segundos, 2)
+        resumen_final["duracion_humana"] = duracion_humana
+        self.log(f"=== Este proceso se demoro {duracion_humana} ===")
         self.log(f"=== Auditoría completada. Job {job_id} ===")
         return resumen_final
 

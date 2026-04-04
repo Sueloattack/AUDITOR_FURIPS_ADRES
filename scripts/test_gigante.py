@@ -11,7 +11,9 @@ sys.path.insert(0, _ROOT)
 os.chdir(_ROOT)   # CWD = raíz del proyecto para que los paths relativos funcionen
 
 import config
+from pipeline import AuditorPipeline
 from services.furips_reacondicionador import reacondicionar_desde_excel
+from services.post_reforzar_2108_v2 import reforzar_post_2108_v2
 from services.parser import parsear_furips, get_campo
 from schemas import furips2_schema as f2
 
@@ -29,38 +31,44 @@ logging.basicConfig(
 )
 
 def run_test_gigante(modo_target: str = "glosado"):
-    print("--- Iniciando Reacondicionamiento Gigante ---")
-    print(f"--- Modo target: {modo_target} ---")
+    print("--- Iniciando prueba gigante: reacondicionamiento + auditoria ---")
+    print(f"--- Modo target de reacondicionamiento: {modo_target} ---")
     
     ruta_excel = "testjuanito2.xlsx"
     ruta_f1 = "FURIPS1_123 - copia - copia.txt"
     ruta_f2 = "FURIPS2_123 - copia - copia.txt"
-    salida_dir = os.path.join(config.OUTPUT_DIR, "test_gigante")
+    salida_dir = os.path.abspath(os.path.join(config.OUTPUT_DIR, "test_gigante"))
+    salida_reac_dir = os.path.join(salida_dir, "reacondicionado")
+    salida_aud_dir = os.path.join(salida_dir, "auditoria")
     
     invoice_dir = os.path.join(os.getcwd(), "Pruebas")
-    job_id = "test_gigante"
+    job_id_reac = "test_gigante_reac"
+    job_id_aud = "test_gigante_aud"
 
     try:
-        resultado = reacondicionar_desde_excel(
+        resultado_reac = reacondicionar_desde_excel(
             ruta_excel=ruta_excel,
             ruta_furips1=ruta_f1,
             ruta_furips2=ruta_f2,
-            salida_dir=salida_dir,
-            job_id=job_id,
+            salida_dir=salida_reac_dir,
+            job_id=job_id_reac,
             modo_target=modo_target,
             logger_cb=lambda msg, lvl: logging.info(msg),
         )
 
         print("\n--- Reacondicionamiento completado con éxito ---")
-        print(f"Resultados en: {salida_dir}")
-        print(json.dumps(resultado.get("resumen_control"), indent=2))
+        print(f"Resultados en: {salida_reac_dir}")
+        print(json.dumps(resultado_reac.get("resumen_control"), indent=2, ensure_ascii=False))
 
-        ruta_f2_reac = resultado.get("furips2_reacondicionado")
+        ruta_f2_reac = resultado_reac.get("furips2_reacondicionado")
+        if not ruta_f2_reac or not os.path.exists(ruta_f2_reac):
+            raise RuntimeError("No se generó el FURIPS2 reacondicionado para la auditoría.")
+
         filas = parsear_furips(ruta_f2_reac, f2.NUM_COLUMNAS) or []
 
         # Debug solicitado: revisar 3 facturas con lineas reales en FURIPS2 y verificar items.
         facturas_dbg = []
-        for item in (resultado.get("resumen_facturas") or []):
+        for item in (resultado_reac.get("resumen_facturas") or []):
             if item.get("estado") != "MANEJAR":
                 continue
             factura = item.get("factura")
@@ -83,6 +91,73 @@ def run_test_gigante(modo_target: str = "glosado"):
                     "vlr7": get_campo(fila, f2.IDX_VLR_TOTAL),
                     "vlr8": get_campo(fila, f2.IDX_VLR_RECLAM),
                 })
+
+        print("\n--- Iniciando auditoría sobre FURIPS2 reacondicionado ---")
+        pipeline = AuditorPipeline(logger_cb=lambda msg, lvl: logging.info(msg))
+        resultado_aud = pipeline.ejecutar(
+            ruta_excel=os.path.abspath(ruta_excel),
+            ruta_furips1=os.path.abspath(ruta_f1),
+            ruta_furips2=os.path.abspath(ruta_f2_reac),
+            salida_dir=salida_aud_dir,
+            job_id=job_id_aud,
+            invoice_dir=os.path.abspath(invoice_dir),
+        )
+
+        print("\n--- Auditoría completada con éxito ---")
+        print(f"Resultados en: {salida_aud_dir}")
+        print(json.dumps(resultado_aud.get("resumen"), indent=2, ensure_ascii=False))
+
+        print("\n--- Ejecutando post-refuerzo 2108 v2 (agresivo) ---")
+        reporte_excel = resultado_aud.get("reporte_excel")
+        furips2_corregido = resultado_aud.get("furips2_corregido")
+        if not reporte_excel or not os.path.exists(reporte_excel):
+            raise RuntimeError("No se encontró reporte_excel para ejecutar post-refuerzo 2108 v2.")
+        if not furips2_corregido or not os.path.exists(furips2_corregido):
+            raise RuntimeError("No se encontró furips2_corregido para ejecutar post-refuerzo 2108 v2.")
+
+        facturas_zip = os.path.join(invoice_dir, "FACTURAS.zip")
+        if not os.path.exists(facturas_zip):
+            raise RuntimeError(f"No se encontró ZIP de facturas requerido: {facturas_zip}")
+
+        reporte_post = os.path.join(salida_aud_dir, f"reporte_auditoria_{job_id_aud}_post2108_v2.xlsx")
+        csv_post = os.path.join(salida_aud_dir, "cambios_post2108_v2.csv")
+        furips2_post = os.path.join(salida_aud_dir, f"FURIPS2_corregido_{job_id_aud}_post2108_v2.txt")
+        pendientes_post_csv = os.path.join(salida_aud_dir, "pendientes_post2108_v2.csv")
+        pendientes_post_xlsx = os.path.join(salida_aud_dir, f"pendientes_{job_id_aud}_post2108_v2.xlsx")
+
+        resultado_post = reforzar_post_2108_v2(
+            report_path=reporte_excel,
+            furips2_corr_path=furips2_corregido,
+            furips2_orig_path=os.path.abspath(ruta_f2),
+            furips2_reac_path=os.path.abspath(ruta_f2_reac),
+            facturas_zip_path=os.path.abspath(facturas_zip),
+            out_report_path=reporte_post,
+            out_csv_path=csv_post,
+            out_furips2_path=furips2_post,
+            out_pending_csv_path=pendientes_post_csv,
+            out_pending_xlsx_path=pendientes_post_xlsx,
+            mode="agresivo",
+            log_fn=lambda msg: logging.info(msg),
+        )
+
+        print("\n--- Post-refuerzo 2108 v2 completado ---")
+        print(json.dumps(resultado_post, indent=2, ensure_ascii=False))
+
+        print("\n--- Resumen combinado ---")
+        print(json.dumps({
+            "reacondicionamiento": {
+                "furips2_reacondicionado": ruta_f2_reac,
+                "duracion_humana": resultado_reac.get("duracion_humana"),
+                "resumen_control": resultado_reac.get("resumen_control"),
+            },
+            "auditoria": {
+                "furips2_corregido": resultado_aud.get("furips2_corregido"),
+                "reporte_excel": resultado_aud.get("reporte_excel"),
+                "duracion_humana": resultado_aud.get("duracion_humana"),
+                "resumen": resultado_aud.get("resumen"),
+            },
+            "post_refuerzo_2108_v2": resultado_post,
+        }, indent=2, ensure_ascii=False))
         
     except Exception as e:
         import traceback

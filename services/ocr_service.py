@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import io
+import time
 import pypdfium2 as pdfium
 from PIL import Image
 from typing import List, Dict, Optional
@@ -132,23 +133,36 @@ Debes identificar:
 
 Responde EXCLUSIVAMENTE en formato JSON."""
 
-    try:
-        messages = [
-            {"role": "system", "content": prompt_sistema},
-            {"role": "user", "content": content}
-        ]
-        
-        response = cliente.chat.completions.create(
-            model=config.OPENAI_MODEL, # Dinámico desde .env
-            messages=messages,
-            response_format={"type": "json_object"},
-            temperature=0.0
-        )
+    last_error = None
+    for intento in range(1, 4):
+        try:
+            messages = [
+                {"role": "system", "content": prompt_sistema},
+                {"role": "user", "content": content}
+            ]
 
-        return json.loads(response.choices[0].message.content)
-    except Exception as e:
-        logger.error(f"Error en Vision/Text OCR: {e}")
-        return {"error": str(e)}
+            response = cliente.chat.completions.create(
+                model=config.OPENAI_MODEL, # Dinámico desde .env
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.0
+            )
+
+            resultado = json.loads(response.choices[0].message.content)
+            items = resultado.get("items") or resultado.get("TABLA_DE_ITEMS") or []
+            if not isinstance(items, list):
+                items = []
+            resultado["items"] = items
+            resultado["TABLA_DE_ITEMS"] = items
+            return resultado
+        except Exception as e:
+            last_error = e
+            logger.warning(f"Error en Vision/Text OCR intento {intento}/3: {e}")
+            if intento < 3:
+                time.sleep(1)
+
+    logger.error(f"Error en Vision/Text OCR: {last_error}")
+    return {"error": str(last_error)}
 
 def buscar_pdf_factura(directorio: str, numero_factura: str) -> Optional[str]:
     """

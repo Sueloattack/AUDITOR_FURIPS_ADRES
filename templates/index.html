@@ -207,11 +207,23 @@
   </div>
 
   <div class="flex justify-center">
-    <button id="btn-dl-reporte-reac" onclick="descargar('reporte_reac')"
-      class="hidden mt-3 flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-sm transition-all shadow-lg">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
-      Descargar Excel Reacondicionamiento
-    </button>
+    <div id="reac-downloads" class="hidden mt-3 flex flex-wrap justify-center gap-3">
+      <button id="btn-dl-furips1-reac" onclick="descargar('furips1_reac')"
+        class="flex items-center gap-2 px-5 py-3 rounded-xl bg-sky-700 hover:bg-sky-600 text-white font-semibold text-sm transition-all shadow-lg">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+        Descargar FURIPS 1 Reacondicionado
+      </button>
+      <button id="btn-dl-furips2-reac" onclick="descargar('furips2_reac')"
+        class="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-700 hover:bg-indigo-600 text-white font-semibold text-sm transition-all shadow-lg">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+        Descargar FURIPS 2 Reacondicionado
+      </button>
+      <button id="btn-dl-reporte-reac" onclick="descargar('reporte_reac')"
+        class="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-sm transition-all shadow-lg">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+        Descargar Excel Reacondicionamiento
+      </button>
+    </div>
   </div>
 
   <!-- CONSOLA DE PROGRESO -->
@@ -307,6 +319,7 @@
   let sseSource    = null;
   let uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
   let reacondicionadoOk = false;
+  let duracionReacond = null;
 
   // ─── Drag & Drop ──────────────────────────────────────────────────
   function dragOver(e, dzId) {
@@ -455,9 +468,19 @@
       return;
     }
 
+    // Al iniciar auditoria ocultamos las descargas de reacondicionamiento.
+    document.getElementById('reac-downloads').classList.add('hidden');
+    document.getElementById('section-results').classList.add('hidden');
+    document.getElementById('section-error').classList.add('hidden');
+    document.getElementById('section-console').classList.remove('hidden');
+
     const btnAud = document.getElementById('btn-auditar');
     btnAud.disabled = true;
     btnAud.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Auditando...`;
+    const badge = document.getElementById('console-badge');
+    if (badge) {
+      badge.innerHTML = `<span id="running-dot" class="w-2 h-2 rounded-full bg-blue-400 pulse-ring"></span> Auditando + Post-auditoría...`;
+    }
 
     const procRes = await fetch(`/api/process/${currentJobId}`, { method: 'POST' });
     const procData = await procRes.json();
@@ -490,12 +513,19 @@
 
       if (data.done) {
         sseSource.close();
+        if (data.timeout) {
+          mostrarError('La conexión de progreso expiró por inactividad. El proceso puede seguir en segundo plano, pero la sesión web dejó de escucharlo.');
+          resetearBtn();
+          return;
+        }
         if (etapa === 'reacond' && data.status === 'reacondicionado') {
           reacondicionadoOk = true;
+          duracionReacond = data.result?.duracion_humana || null;
           setStep(3);
-          toast('✓ Reacondicionamiento terminado. Ya puedes comenzar auditoría.', 'success');
+          const duracion = data.result?.duracion_humana ? ` Tiempo: ${data.result.duracion_humana}.` : '';
+          toast(`✓ Reacondicionamiento terminado.${duracion}`, 'success');
           document.getElementById('btn-auditar').disabled = false;
-          document.getElementById('btn-dl-reporte-reac').classList.remove('hidden');
+          document.getElementById('reac-downloads').classList.remove('hidden');
         } else if (etapa === 'audit' && data.status === 'completed' && data.result) {
           setTimeout(() => { setStep(4); mostrarResultados(data.result); }, 600);
         } else if (data.status === 'error') {
@@ -539,14 +569,22 @@
     grid.innerHTML = '';
     const facturas = stats.facturas_procesadas || 0;
     const glosas = stats.glosas_analizadas || 0;
-    const exitos = stats.glosas_exitosas !== undefined ? stats.glosas_exitosas : Math.max(0, glosas - fallos);
-    const fallos = stats.errores_validacion || 0;
+    const fallos = stats.errores_validacion !== undefined
+      ? Number(stats.errores_validacion || 0)
+      : Number(stats.glosas_fallidas || 0);
+    const exitos = stats.glosas_exitosas !== undefined
+      ? Number(stats.glosas_exitosas || 0)
+      : Math.max(0, Number(glosas || 0) - Number(fallos || 0));
+    const duracionAuditoria = result.duracion_humana_auditoria || result.duracion_humana || stats.duracion_humana || '-';
+    const duracionReac = duracionReacond || '-';
 
     const items = [
       { label: 'N° de Facturas', value: facturas, color: 'blue',   icon: '🧾' },
       { label: 'N° de glosas',   value: glosas,   color: 'purple', icon: '✏️' },
       { label: 'Éxitos',         value: exitos,   color: 'green',  icon: '✅' },
       { label: 'Fallos',         value: fallos,   color: 'red',    icon: '❌' },
+      { label: 'Duración Reacond.', value: duracionReac, color: 'cyan', icon: '🧩' },
+      { label: 'Duración Auditoría', value: duracionAuditoria, color: 'amber',  icon: '⏱️' },
     ];
     items.forEach(item => {
       grid.innerHTML += `
@@ -556,7 +594,7 @@
           <p class="text-xs text-slate-400 font-medium">${item.label}</p>
         </div>`;
     });
-    toast('✅ Auditoría completada exitosamente', 'success');
+    toast(`✅ Auditoría completada. Tiempo: ${duracionAuditoria}`, 'success');
   }
 
   function mostrarError(msg) {
@@ -598,6 +636,7 @@
   function resetearUI() {
     currentJobId = null;
     reacondicionadoOk = false;
+    duracionReacond = null;
     uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
     ['furips1','furips2','excel'].forEach(k => {
       document.getElementById(`file-${k}`).value = '';
@@ -609,7 +648,7 @@
     document.getElementById('section-console').classList.add('hidden');
     document.getElementById('section-results').classList.add('hidden');
     document.getElementById('section-error').classList.add('hidden');
-    document.getElementById('btn-dl-reporte-reac').classList.add('hidden');
+    document.getElementById('reac-downloads').classList.add('hidden');
     document.getElementById('console-log').innerHTML = '';
     document.getElementById('running-dot').className = 'w-2 h-2 rounded-full bg-blue-400 pulse-ring';
     document.getElementById('console-badge').innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-400 pulse-ring"></span> Procesando...`;
