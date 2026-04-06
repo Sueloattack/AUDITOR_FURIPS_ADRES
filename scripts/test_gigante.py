@@ -107,7 +107,7 @@ def run_test_gigante(modo_target: str = "glosado"):
         print(f"Resultados en: {salida_aud_dir}")
         print(json.dumps(resultado_aud.get("resumen"), indent=2, ensure_ascii=False))
 
-        print("\n--- Ejecutando post-refuerzo 2108 v2 (agresivo) ---")
+        print("\n--- Ejecutando post-auditoria 2108 segura sobre reacondicionado ---")
         reporte_excel = resultado_aud.get("reporte_excel")
         furips2_corregido = resultado_aud.get("furips2_corregido")
         if not reporte_excel or not os.path.exists(reporte_excel):
@@ -119,11 +119,8 @@ def run_test_gigante(modo_target: str = "glosado"):
         if not os.path.exists(facturas_zip):
             raise RuntimeError(f"No se encontró ZIP de facturas requerido: {facturas_zip}")
 
-        reporte_post = os.path.join(salida_aud_dir, f"reporte_auditoria_{job_id_aud}_post2108_v2.xlsx")
-        csv_post = os.path.join(salida_aud_dir, "cambios_post2108_v2.csv")
-        furips2_post = os.path.join(salida_aud_dir, f"FURIPS2_corregido_{job_id_aud}_post2108_v2.txt")
-        pendientes_post_csv = os.path.join(salida_aud_dir, "pendientes_post2108_v2.csv")
-        pendientes_post_xlsx = os.path.join(salida_aud_dir, f"pendientes_{job_id_aud}_post2108_v2.xlsx")
+        reporte_post = os.path.join(salida_aud_dir, f"reporte_auditoria_final_{job_id_aud}.xlsx")
+        furips2_post = os.path.join(salida_aud_dir, f"FURIPS2_corregido_final_{job_id_aud}.txt")
 
         resultado_post = reforzar_post_2108_v2(
             report_path=reporte_excel,
@@ -132,15 +129,12 @@ def run_test_gigante(modo_target: str = "glosado"):
             furips2_reac_path=os.path.abspath(ruta_f2_reac),
             facturas_zip_path=os.path.abspath(facturas_zip),
             out_report_path=reporte_post,
-            out_csv_path=csv_post,
             out_furips2_path=furips2_post,
-            out_pending_csv_path=pendientes_post_csv,
-            out_pending_xlsx_path=pendientes_post_xlsx,
-            mode="agresivo",
+            mode="seguro",
             log_fn=lambda msg: logging.info(msg),
         )
 
-        print("\n--- Post-refuerzo 2108 v2 completado ---")
+        print("\n--- Post-auditoria 2108 segura completada ---")
         print(json.dumps(resultado_post, indent=2, ensure_ascii=False))
 
         print("\n--- Resumen combinado ---")
@@ -156,7 +150,7 @@ def run_test_gigante(modo_target: str = "glosado"):
                 "duracion_humana": resultado_aud.get("duracion_humana"),
                 "resumen": resultado_aud.get("resumen"),
             },
-            "post_refuerzo_2108_v2": resultado_post,
+            "post_auditoria_2108_segura": resultado_post,
         }, indent=2, ensure_ascii=False))
         
     except Exception as e:

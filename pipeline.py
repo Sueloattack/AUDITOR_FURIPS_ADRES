@@ -15,7 +15,6 @@ import config
 from services.parser import parsear_furips, guardar_furips, get_campo
 from services.excel_reader import leer_excel_glosas, Glosa
 from services.glosa_router import get_config_glosa, es_soportado
-from services.furips1_reader import buscar_factura_furips1
 from services.ai_extractor import extraer_codigos_con_ia
 from services.furips2_processor import (
     filtrar_lineas_factura, detectar_porcentaje
@@ -23,13 +22,16 @@ from services.furips2_processor import (
 from services.surgical_writer import (
     organizar_bloques_originales, reemplazar_lineas_en_furips2
 )
+from services.glosa_2103_fechas_processor import Glosa2103FechasProcessor
 from services.glosa_2108_processor import Glosa2108Processor
+from services.glosa_tipo_servicio_processor import GlosaTipoServicioProcessor
 from database.db_connector import (
     obtener_datos_honorario, obtener_tarifa, buscar_soat_por_honorario,
     buscar_renombre, obtener_codigos_grupo
 )
 from services.ocr_service import buscar_pdf_factura, extraer_datos_factura_vision
 from reports.excel_reporter import generar_reporte
+from schemas import furips1_schema as f1
 from schemas import furips2_schema as f2
 
 
@@ -82,6 +84,88 @@ class AuditorPipeline:
             "detalle": detalle,
             "repetida": repetida,
         })
+
+    def _procesar_glosa_tipo_servicio(
+        self,
+        glosa: Glosa,
+        todas_filas_f2: List[List[str]],
+        procesador: GlosaTipoServicioProcessor,
+    ) -> List[List[str]]:
+        resultado = procesador.procesar(glosa, todas_filas_f2)
+
+        if resultado.accion == "CAMBIAR_TIPO" and resultado.matched_index is not None:
+            self.correcciones.append({
+                "factura": glosa.factura,
+                "campo": "TIPO SERVICIO",
+                "valor_anterior": resultado.tipo_anterior,
+                "valor_nuevo": resultado.tipo_nuevo,
+                "motivo": f"{glosa.codigo_glosa}: {resultado.detalle}",
+            })
+
+        if resultado.estado not in {"SUBSANADO", "SUBSANADO_FIRME", "SUBSANADO_DEBIL"}:
+            severidad = "WARN" if resultado.estado in {"REQUIERE_REVISION", "NO_SUBSANABLE_AUTOMATICO"} else "ERROR"
+            self.errores.append({
+                "factura": glosa.factura,
+                "fila_num": glosa.fila_excel,
+                "campo": "TIPO SERVICIO",
+                "valor": glosa.codigo_glosa,
+                "mensaje": resultado.detalle,
+                "severidad": severidad,
+            })
+
+        self._registrar_resultado_glosa(
+            glosa,
+            resultado.estado,
+            codigo_padre=resultado.codigo_elemento,
+            detalle=resultado.detalle,
+        )
+        self.log(f"    [{resultado.estado}] {resultado.detalle}")
+        return resultado.filas_f2
+
+    def _procesar_glosa_2103_fechas(
+        self,
+        glosa: Glosa,
+        todas_filas_f1: List[List[str]],
+        procesador: Glosa2103FechasProcessor,
+    ) -> List[List[str]]:
+        resultado = procesador.procesar(glosa, todas_filas_f1)
+
+        if resultado.estado == "SUBSANADO_FIRME" and resultado.campo_objetivo:
+            self.correcciones.append({
+                "factura": glosa.factura,
+                "campo": f"FURIPS1 {resultado.campo_objetivo}",
+                "valor_anterior": resultado.fecha_anterior_furips1 or resultado.fecha_actual_detectada or "",
+                "valor_nuevo": resultado.fecha_nueva_furips1 or resultado.fecha_nueva or "",
+                "motivo": f"2103: {resultado.motivo}",
+            })
+        elif resultado.estado not in {"IGNORAR_FUERA_DE_ALCANCE"}:
+            self.errores.append({
+                "factura": glosa.factura,
+                "fila_num": glosa.fila_excel,
+                "campo": "FURIPS1 FECHAS",
+                "valor": glosa.codigo_glosa,
+                "mensaje": resultado.motivo,
+                "severidad": "WARN" if resultado.estado == "REQUIERE_REVISION" else "ERROR",
+            })
+
+        codigo_padre = resultado.campo_objetivo or ""
+        self._registrar_resultado_glosa(
+            glosa,
+            resultado.estado,
+            codigo_padre=codigo_padre,
+            detalle=resultado.motivo,
+        )
+        self.log(f"    [{resultado.estado}] {resultado.motivo}")
+        return resultado.filas_f1
+
+    def _buscar_factura_furips1_en_mem(self, filas_f1: List[List[str]], numero_factura: str):
+        factura_norm = str(numero_factura or "").strip()
+        for fila in filas_f1:
+            if get_campo(fila, f1.IDX_FACTURA) == factura_norm:
+                fecha_egreso = get_campo(fila, f1.IDX_FECHA_EGRESO)
+                año = f1.extraer_año_egreso(fecha_egreso)
+                return año, fila
+        return None, None
 
     def _obtener_valor_referencia(self, lineas_factura: List[List[str]], codigos: set) -> int:
         valores = []
@@ -227,14 +311,17 @@ class AuditorPipeline:
 
         # 1. Leer Glosas
         try:
-            glosas = leer_excel_glosas(ruta_excel)
+            glosas = leer_excel_glosas(ruta_excel, solo_quirurgicas_2108=False)
             self.log(f"1. Se cargaron {len(glosas)} glosas del Excel.")
         except Exception as e:
             return self._finalizar(job_id, salida_dir, ruta_furips2, {"error": str(e)}, "ERROR_EXCEL")
 
+        todas_filas_f1 = parsear_furips(ruta_furips1, f1.NUM_COLUMNAS) or []
         todas_filas_f2 = parsear_furips(ruta_furips2, f2.NUM_COLUMNAS)
         todas_filas_f2_original = [list(fila) for fila in todas_filas_f2]
+        procesador_2103 = Glosa2103FechasProcessor()
         procesador_2108 = Glosa2108Processor(log_fn=self.log)
+        procesador_tipo_servicio = GlosaTipoServicioProcessor()
 
         # 2. Procesar
         for i, glosa in enumerate(glosas, 1):
@@ -250,7 +337,23 @@ class AuditorPipeline:
                     )
                     continue
 
-                año, _ = buscar_factura_furips1(ruta_furips1, glosa.factura)
+                if procesador_2103.aplica_a_glosa(glosa):
+                    todas_filas_f1 = self._procesar_glosa_2103_fechas(
+                        glosa,
+                        todas_filas_f1,
+                        procesador_2103,
+                    )
+                    continue
+
+                if procesador_tipo_servicio.aplica_a_glosa(glosa):
+                    todas_filas_f2 = self._procesar_glosa_tipo_servicio(
+                        glosa,
+                        todas_filas_f2,
+                        procesador_tipo_servicio,
+                    )
+                    continue
+
+                año, _ = self._buscar_factura_furips1_en_mem(todas_filas_f1, glosa.factura)
                 if not año:
                     año = "2024"
 
@@ -490,17 +593,21 @@ class AuditorPipeline:
 
         # 3. Guardar FURIPS corregido (obligatorio)
         os.makedirs(salida_dir, exist_ok=True)
+        nombre_f1 = f"FURIPS1_corregido_{job_id}.txt"
+        ruta_salida_f1 = os.path.abspath(os.path.join(salida_dir, nombre_f1))
         nombre_f2      = f"FURIPS2_corregido_{job_id}.txt"
         ruta_salida_f2 = os.path.abspath(os.path.join(salida_dir, nombre_f2))
+        guardar_furips(todas_filas_f1, ruta_salida_f1)
         guardar_furips(todas_filas_f2, ruta_salida_f2)
+        self.log(f"  ✓ FURIPS 1 guardado en: {ruta_salida_f1}")
         self.log(f"  ✓ FURIPS 2 guardado en: {ruta_salida_f2}")
 
         # 4. Reporte Excel (opcional, no debe bloquear la descarga)
-        glosas_exitosas = sum(
-            1 for resultado in self.resultados_glosas
-            if resultado.get("estado") in {"SUBSANADO", "SUBSANADO_FIRME", "SUBSANADO_DEBIL"}
-        )
-        glosas_fallidas = len(self.resultados_glosas) - glosas_exitosas
+        estados_exitosos = {"SUBSANADO", "SUBSANADO_FIRME", "SUBSANADO_DEBIL"}
+        estados_neutros = {"IGNORAR_FUERA_DE_ALCANCE"}
+        glosas_exitosas = sum(1 for resultado in self.resultados_glosas if resultado.get("estado") in estados_exitosos)
+        glosas_neutras = sum(1 for resultado in self.resultados_glosas if resultado.get("estado") in estados_neutros)
+        glosas_fallidas = len(self.resultados_glosas) - glosas_exitosas - glosas_neutras
         resumen_stats = {
             "facturas_procesadas" : len(set(g.factura for g in glosas)),
             "glosas_analizadas"   : len(glosas),
@@ -523,6 +630,7 @@ class AuditorPipeline:
 
         resumen_final = {
             "status"             : "completed",
+            "furips1_corregido"  : ruta_salida_f1,
             "furips2_corregido"  : ruta_salida_f2,
             "reporte_excel"      : ruta_reporte,
             "resumen"            : resumen_stats,

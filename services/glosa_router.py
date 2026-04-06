@@ -4,6 +4,7 @@ Para cada código de glosa, define el prompt especializado que se enviará a Ope
 y el tipo de procesamiento que aplica.
 
 Códigos soportados:
+  2103 → Glosa de fechas de ingreso/egreso FURIPS1
   2108 → Glosa por honorarios quirúrgicos (Sección 3.5 Anexo Técnico ADRES)
   2110 → [Pendiente] Glosa por medicamentos
 """
@@ -66,6 +67,12 @@ Responde con este JSON exacto:
 }}"""
 
 
+# ─── Código 2103: Fechas ingreso/egreso FURIPS1 ─────────────────────
+PROMPT_SISTEMA_2103 = """Ruta determinística 2103 para fechas de ingreso/egreso en FURIPS1."""
+
+PROMPT_USUARIO_2103 = """La glosa 2103 de fechas se resuelve por reglas determinísticas internas."""
+
+
 # ─── Código 2110: (pendiente) ─────────────────────────────────────────
 PROMPT_SISTEMA_2110 = """Eres un auditor experto en cuentas médicas ADRES Colombia.
 Analiza glosas código 2110 (medicamentos)."""
@@ -76,6 +83,13 @@ Responde JSON: {{"codigo_medicamento": "X", "principio_activo": "X", "notas": "X
 
 # ─── Registro central ─────────────────────────────────────────────────
 GLOSAS = {
+  "2103": ConfigGlosa(
+    codigo                  = "2103",
+    nombre                  = "Fechas Ingreso/Egreso FURIPS1",
+    prompt_sistema          = PROMPT_SISTEMA_2103,
+    prompt_usuario_template = PROMPT_USUARIO_2103,
+    procesador              = "procesar_glosa_2103_fechas",
+  ),
     "2108": ConfigGlosa(
         codigo                  = "2108",
         nombre                  = "Honorarios Quirúrgicos",
