@@ -311,8 +311,13 @@ class AuditorPipeline:
 
         # 1. Leer Glosas
         try:
-            glosas = leer_excel_glosas(ruta_excel, solo_quirurgicas_2108=False)
-            self.log(f"1. Se cargaron {len(glosas)} glosas del Excel.")
+            glosas_leidas = leer_excel_glosas(ruta_excel, solo_quirurgicas_2108=False)
+            glosas = [glosa for glosa in glosas_leidas if es_soportado(glosa.codigo_glosa)]
+            glosas_omitidas = len(glosas_leidas) - len(glosas)
+            self.log(f"1. Se cargaron {len(glosas_leidas)} glosas del Excel.")
+            self.log(f"2. Glosas soportadas para auditoria: {len(glosas)}")
+            if glosas_omitidas > 0:
+                self.log(f"  ℹ Se omitieron {glosas_omitidas} glosas con codigos no soportados.")
         except Exception as e:
             return self._finalizar(job_id, salida_dir, ruta_furips2, {"error": str(e)}, "ERROR_EXCEL")
 
@@ -328,15 +333,6 @@ class AuditorPipeline:
             self.log(f"▶ Glosa {i}/{len(glosas)}: Factura {glosa.factura} | Código {glosa.codigo_glosa}")
             
             try:
-                if not es_soportado(glosa.codigo_glosa):
-                    self.log(f"  ⚠ Código {glosa.codigo_glosa} no soportado. Saltando.")
-                    self._registrar_resultado_glosa(
-                        glosa,
-                        "NO SOPORTADO",
-                        detalle=f"Código de glosa {glosa.codigo_glosa} no soportado por el pipeline.",
-                    )
-                    continue
-
                 if procesador_2103.aplica_a_glosa(glosa):
                     todas_filas_f1 = self._procesar_glosa_2103_fechas(
                         glosa,
