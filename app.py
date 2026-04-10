@@ -25,7 +25,6 @@ from pipeline import AuditorPipeline
 from database.db_connector import probar_conexion
 from services.furips_reacondicionador import reacondicionar_desde_excel
 from services.furips_reacondicionador import _cargar_excel_reconstruccion
-from services.post_reforzar_2108_v2 import reforzar_post_2108_v2
 from services.parser import parsear_furips, guardar_furips
 from services.excel_reader import leer_excel_resumen_facturas
 from reports.excel_reporter import generar_reporte_reacondicionamiento
@@ -730,41 +729,10 @@ def api_process(job_id: str):
                 job_id       = job_id,
                 invoice_dir  = job.get("invoice_dir")
             )
-
-            reporte_excel = resultado.get("reporte_excel")
-            furips2_corregido = resultado.get("furips2_corregido")
-            if reporte_excel and furips2_corregido and os.path.exists(reporte_excel) and os.path.exists(furips2_corregido):
-                safe_report = os.path.abspath(os.path.join(config.OUTPUT_DIR, f"reporte_auditoria_final_{job_id}.xlsx"))
-                safe_furips2 = os.path.abspath(os.path.join(config.OUTPUT_DIR, f"FURIPS2_corregido_final_{job_id}.txt"))
-
-                resultado_safe = reforzar_post_2108_v2(
-                    report_path=reporte_excel,
-                    furips2_corr_path=furips2_corregido,
-                    furips2_orig_path=rutas["furips2"],
-                    furips2_reac_path=ruta_furips2_proc,
-                    facturas_zip_path=job.get("invoice_dir"),
-                    out_report_path=safe_report,
-                    out_furips2_path=safe_furips2,
-                    mode="seguro",
-                    log_fn=lambda msg: log_fn(msg, "INFO"),
-                )
-
-                resultado["reporte_excel_base"] = resultado.get("reporte_excel")
-                resultado["furips2_corregido_base"] = resultado.get("furips2_corregido")
-                resultado["reporte_excel"] = resultado_safe.get("reporte_post")
-                resultado["furips2_corregido"] = resultado_safe.get("furips2_post")
-                resultado["post_auditoria_2108_segura"] = resultado_safe
-
-                resumen = resultado.get("resumen") or {}
-                resumen["glosas_exitosas"] = resultado_safe.get("glosas_exitosas_finales", resumen.get("glosas_exitosas"))
-                resumen["glosas_fallidas"] = resultado_safe.get("glosas_fallidas_finales", resumen.get("glosas_fallidas"))
-                resumen["errores_validacion"] = resultado_safe.get("glosas_fallidas_finales", resumen.get("errores_validacion"))
-                resumen["lineas_corregidas"] = max(
-                    int(resumen.get("lineas_corregidas") or 0),
-                    int(resultado_safe.get("bloques_transformados_promovidos") or 0),
-                )
-                resumen["archivos_generados"] = os.path.basename(resultado_safe.get("furips2_post", resumen.get("archivos_generados", "")))
-                resultado["stats"] = resumen
+            resultado["post_auditoria_2108_segura"] = {
+                "omitido": True,
+                "motivo": "Postauditoría 2108 desactivada: el flujo final trabaja directamente sobre los FURIPS auditados sobre reacondicionado.",
+            }
             duracion_auditoria_seg = round(time.perf_counter() - inicio_auditoria, 2)
             duracion_auditoria_humana = resultado.get("duracion_humana") or _formatear_duracion(duracion_auditoria_seg)
             with jobs_lock:

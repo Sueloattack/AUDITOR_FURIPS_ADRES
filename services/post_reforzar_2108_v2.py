@@ -19,7 +19,7 @@ def reforzar_post_2108_v2(
     _ = mode
     return reforzar_post_2108_seguro(
         report_path=report_path,
-        furips2_reac_path=furips2_corr_path,
+        furips2_reac_path=furips2_reac_path,
         furips2_orig_path=furips2_orig_path,
         out_report_path=out_report_path,
         out_furips2_path=out_furips2_path,

@@ -10,6 +10,14 @@ from typing import Optional, Dict, Any
 import config
 
 
+def _conexion_label() -> str:
+    return f"host={config.DB_HOST} port={config.DB_PORT} db={config.DB_NAME} user={config.DB_USER}"
+
+
+def _db_error_message(contexto: str, error: Exception) -> str:
+    return f"{contexto} ({_conexion_label()}): {error}"
+
+
 def _get_connection():
     """Crea y retorna una conexión MySQL."""
     return pymysql.connect(
@@ -26,15 +34,18 @@ def _get_connection():
 
 def probar_conexion() -> Dict[str, Any]:
     """Prueba la conexión a la DB y retorna {ok, mensaje, tablas}."""
+    conn = None
     try:
         conn = _get_connection()
         with conn.cursor() as cursor:
             cursor.execute("SHOW TABLES")
             tablas = [list(row.values())[0] for row in cursor.fetchall()]
-        conn.close()
         return {"ok": True, "mensaje": f"Conexión exitosa. {len(tablas)} tabla(s) encontrada(s).", "tablas": tablas}
     except Exception as e:
-        return {"ok": False, "mensaje": str(e), "tablas": []}
+        return {"ok": False, "mensaje": _db_error_message("No fue posible conectar a MySQL", e), "tablas": []}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def obtener_datos_honorario(codigo_soat: str) -> Optional[Dict[str, Any]]:
@@ -45,7 +56,7 @@ def obtener_datos_honorario(codigo_soat: str) -> Optional[Dict[str, Any]]:
     Estructura esperada de la tabla `honorarios`:
         codigo_soat       VARCHAR(15)  — código del procedimiento padre
         grupo_quirurgico  INT          — grupo del 1 al 20+
-        codigo_cirujano   VARCHAR(15)  — código honorario cirujano/especialista
+        codigo_honorario  VARCHAR(15)  — código honorario cirujano/especialista
         codigo_anestesia  VARCHAR(15)  — código honorario anestesiólogo
         codigo_ayudantia  VARCHAR(15)  — código honorario ayudante (null si no aplica)
         codigo_sala       VARCHAR(15)  — código derechos de sala (null si no aplica)
@@ -55,6 +66,7 @@ def obtener_datos_honorario(codigo_soat: str) -> Optional[Dict[str, Any]]:
     Returns:
         Diccionario con los datos o None si no se encuentra.
     """
+    conn = None
     try:
         conn   = _get_connection()
         with conn.cursor() as cursor:
@@ -63,10 +75,12 @@ def obtener_datos_honorario(codigo_soat: str) -> Optional[Dict[str, Any]]:
                 (str(codigo_soat).strip(),)
             )
             row = cursor.fetchone()
-        conn.close()
         return row
     except Exception as e:
-        raise RuntimeError(f"Error al consultar honorarios: {e}")
+        raise RuntimeError(_db_error_message("Error al consultar honorarios", e))
+    finally:
+        if conn is not None:
+            conn.close()
 
 def buscar_soat_por_honorario(codigo_honorario: str, valor_cirujano: int = 0, año: str = "") -> list:
     """
@@ -74,6 +88,7 @@ def buscar_soat_por_honorario(codigo_honorario: str, valor_cirujano: int = 0, a�
     Si se provee valor_cirujano y año, valida cuál SOAT es el correcto
     comparando contra la tabla tarifas (columnas especialista_100/75/50).
     """
+    conn = None
     try:
         conn = _get_connection()
         with conn.cursor() as cursor:
@@ -82,7 +97,6 @@ def buscar_soat_por_honorario(codigo_honorario: str, valor_cirujano: int = 0, a�
                 (str(codigo_honorario).strip(),)
             )
             rows = cursor.fetchall()
-        conn.close()
 
         if not rows or not valor_cirujano or not año:
             return rows  # Sin validación adicional
@@ -100,8 +114,10 @@ def buscar_soat_por_honorario(codigo_honorario: str, valor_cirujano: int = 0, a�
         candidatos_validos = []
         for row in rows:
             cod_h = str(row.get("codigo_honorario", "")).strip()
+            conn_tarifa = None
             try:
-                with _get_connection().cursor() as cur:
+                conn_tarifa = _get_connection()
+                with conn_tarifa.cursor() as cur:
                     cur.execute(
                         "SELECT especialista_100, especialista_75, especialista_50 "
                         "FROM tarifas WHERE codigo_honorario = %s AND anio_tarifa = %s LIMIT 1",
@@ -116,11 +132,17 @@ def buscar_soat_por_honorario(codigo_honorario: str, valor_cirujano: int = 0, a�
                         candidatos_validos.append(row)
             except Exception:
                 pass
+            finally:
+                if conn_tarifa is not None:
+                    conn_tarifa.close()
 
         return candidatos_validos if candidatos_validos else rows
 
     except Exception:
         return []
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def obtener_tarifa(codigo: str, año: str) -> Optional[Dict[str, Any]]:
@@ -132,6 +154,7 @@ def obtener_tarifa(codigo: str, año: str) -> Optional[Dict[str, Any]]:
     anestesiologia, ayudantia, derechos_sala, materiales) con sus
     totales al 100%, 75% y 50%.
     """
+    conn = None
     try:
         conn   = _get_connection()
         with conn.cursor() as cursor:
@@ -140,10 +163,12 @@ def obtener_tarifa(codigo: str, año: str) -> Optional[Dict[str, Any]]:
                 (str(codigo).strip(), str(año).strip())
             )
             row = cursor.fetchone()
-        conn.close()
         return row
     except Exception as e:
-        raise RuntimeError(f"Error al consultar tarifas unificadas: {e}")
+        raise RuntimeError(_db_error_message("Error al consultar tarifas unificadas", e))
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def buscar_renombre(codigo_honorario: str) -> Optional[Dict[str, Any]]:
@@ -157,6 +182,7 @@ def buscar_renombre(codigo_honorario: str) -> Optional[Dict[str, Any]]:
       - "Materiales"    → "mat"
     Retorna dict {codigo_honorario, nombre_completo, tipo} o None.
     """
+    conn = None
     try:
         conn = _get_connection()
         with conn.cursor() as cursor:
@@ -165,7 +191,6 @@ def buscar_renombre(codigo_honorario: str) -> Optional[Dict[str, Any]]:
                 (str(codigo_honorario).strip(),)
             )
             row = cursor.fetchone()
-        conn.close()
         if not row:
             return None
         nombre = row.get("nombre_completo", "").lower()
@@ -185,6 +210,9 @@ def buscar_renombre(codigo_honorario: str) -> Optional[Dict[str, Any]]:
         return row
     except Exception:
         return None
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def obtener_codigos_grupo(grupo_quirurgico) -> set:
@@ -196,6 +224,7 @@ def obtener_codigos_grupo(grupo_quirurgico) -> set:
       → búsqueda: nombre_completo REGEXP ' 09([^0-9]|$)'
       → devuelve {39107, 39120, 39211, 39303, ...}
     """
+    conn = None
     try:
         grupo_zfill = str(grupo_quirurgico).strip().zfill(2)   # "9" → "09", "12" → "12"
         conn = _get_connection()
@@ -206,7 +235,9 @@ def obtener_codigos_grupo(grupo_quirurgico) -> set:
                 (f" {grupo_zfill}([^0-9]|$)",)
             )
             rows = cursor.fetchall()
-        conn.close()
         return {str(row["codigo_honorario"]) for row in rows}
     except Exception:
         return set()
+    finally:
+        if conn is not None:
+            conn.close()
