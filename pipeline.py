@@ -7,6 +7,7 @@ import shutil
 import uuid
 import traceback
 import json
+import hashlib
 import time
 from datetime import datetime
 from typing import Callable, List, Dict, Any
@@ -64,6 +65,56 @@ class AuditorPipeline:
         if segundos_final or not partes:
             partes.append(f"{segundos_final}seg")
         return " ".join(partes)
+
+    def _safe_int(self, value: Any) -> int:
+        try:
+            return int(float(str(value or 0)))
+        except Exception:
+            return 0
+
+    def _valor_economico_fila(self, fila: List[str]) -> int:
+        return self._safe_int(get_campo(fila, f2.IDX_VLR_RECLAM)) or self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL))
+
+    def _resumen_economico_furips2(self, filas: List[List[str]]) -> Dict[str, Any]:
+        totales_por_factura: Dict[str, int] = {}
+        total_global = 0
+        for fila in filas:
+            factura = get_campo(fila, f2.IDX_FACTURA).strip()
+            valor = self._valor_economico_fila(fila)
+            total_global += valor
+            totales_por_factura[factura] = totales_por_factura.get(factura, 0) + valor
+
+        payload = "\n".join(
+            f"{factura}|{totales_por_factura[factura]}"
+            for factura in sorted(totales_por_factura)
+        )
+        checksum = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return {
+            "total_global": total_global,
+            "totales_por_factura": totales_por_factura,
+            "checksum": checksum,
+        }
+
+    def _diff_totales_factura(
+        self,
+        baseline: Dict[str, Any],
+        actual: Dict[str, Any],
+        limit: int = 12,
+    ) -> List[str]:
+        diff: List[str] = []
+        facturas = sorted(
+            set(baseline.get("totales_por_factura", {}).keys())
+            | set(actual.get("totales_por_factura", {}).keys())
+        )
+        for factura in facturas:
+            total_base = baseline.get("totales_por_factura", {}).get(factura, 0)
+            total_actual = actual.get("totales_por_factura", {}).get(factura, 0)
+            if total_base == total_actual:
+                continue
+            diff.append(f"{factura}:{total_base}->{total_actual}")
+            if len(diff) >= limit:
+                break
+        return diff
 
     def _registrar_resultado_glosa(
         self,
@@ -166,6 +217,97 @@ class AuditorPipeline:
                 año = f1.extraer_año_egreso(fecha_egreso)
                 return año, fila
         return None, None
+
+    def _es_glosa_2108_procedimiento(self, glosa: Glosa) -> bool:
+        return (
+            str(glosa.codigo_glosa or "").strip() == "2108"
+            and str(glosa.datos_extra.get("tipo_elemento") or "").strip().lower() == "procedimientos"
+        )
+
+    def _construir_contexto_factura_2108(
+        self,
+        factura: str,
+        glosas_factura: List[Glosa],
+        todas_filas_f2: List[List[str]],
+        invoice_dir: str = None,
+    ) -> tuple[str, str]:
+        lineas_factura_actual = [f for f in todas_filas_f2 if get_campo(f, f2.IDX_FACTURA) == factura]
+        datos_pdf_str = ""
+        texto_fisico = ""
+        ruta_pdf = buscar_pdf_factura(invoice_dir, factura)
+        if ruta_pdf:
+            if ruta_pdf in self.ocr_cache:
+                datos_ocr = self.ocr_cache[ruta_pdf]
+            else:
+                self.log(f"  🔍 Factura física encontrada: {os.path.basename(ruta_pdf)}. Ejecutando OCR Vision...")
+                datos_ocr = extraer_datos_factura_vision(ruta_pdf)
+                self.ocr_cache[ruta_pdf] = datos_ocr
+            if "error" not in datos_ocr:
+                items = datos_ocr.get("TABLA_DE_ITEMS", [])
+                resumen_items = [f"{it.get('codigo')} - {it.get('descripcion')}" for it in items]
+                datos_pdf_str = "\n\nFACTURA FÍSICA (Resumen OCR):\n" + "\n".join(resumen_items[:40])
+                texto_fisico = "\n".join(
+                    filter(
+                        None,
+                        [
+                            str(datos_ocr.get("texto_plano") or "").strip(),
+                            "\n".join(resumen_items[:120]),
+                        ],
+                    )
+                )
+            else:
+                self.log(f"  ⚠ Error en OCR Vision: {datos_ocr.get('error')}", "WARN")
+
+        lineas_factura_str = "\n".join([
+            f"- CÓDIGO: {get_campo(f, f2.IDX_CODIGO)} | DESC: {get_campo(f, f2.IDX_DESCRIPCION)} | VALOR: {get_campo(f, f2.IDX_VLR_TOTAL)}"
+            for f in lineas_factura_actual
+        ])
+        texto_glosas = "\n".join([
+            f"- Fila {glosa.fila_excel}: {glosa.descripcion}"
+            for glosa in glosas_factura
+        ])
+        texto_enriquecido = (
+            f"TEXTO GLOSAS 2108 PROCEDIMIENTOS DE LA FACTURA {factura}:\n{texto_glosas}\n\n"
+            f"MEDIO MAGNÉTICO (Líneas Facturadas):\n{lineas_factura_str}"
+            f"{datos_pdf_str}"
+        )
+        return texto_enriquecido, texto_fisico
+
+    def _registrar_resultados_factura_2108(
+        self,
+        resultados_factura,
+    ) -> None:
+        estados_exitosos = {"SUBSANADO", "SUBSANADO_FIRME", "SUBSANADO_DEBIL"}
+        for glosa, resultado in resultados_factura.resultados:
+            if resultado.estado_detallado not in estados_exitosos:
+                self.errores.append({
+                    "factura": glosa.factura,
+                    "fila_num": glosa.fila_excel,
+                    "campo": "Validación Híbrida",
+                    "valor": glosa.codigo_glosa,
+                    "mensaje": f"[{resultado.estado_detallado}] {resultado.justificacion}",
+                    "severidad": "ERROR",
+                })
+            else:
+                self.correcciones.append({
+                    "factura": glosa.factura,
+                    "campo": "BLOQUE QUIRÚRGICO 2108",
+                    "valor_anterior": glosa.datos_extra.get("codigo_elemento", ""),
+                    "valor_nuevo": resultado.codigo_soat or resultado.codigo_honorario,
+                    "motivo": resultado.justificacion,
+                })
+
+            detalle = resultado.justificacion
+            if resultado.reglas_aplicadas:
+                detalle = f"{detalle} | Reglas: {', '.join(resultado.reglas_aplicadas)}"
+            self._registrar_resultado_glosa(
+                glosa,
+                resultado.estado_detallado,
+                resultado.codigo_soat,
+                resultado.codigo_honorario,
+                detalle,
+            )
+            self.log(f"    [{resultado.estado_detallado}] {detalle}")
 
     def _obtener_valor_referencia(self, lineas_factura: List[List[str]], codigos: set) -> int:
         valores = []
@@ -324,9 +466,15 @@ class AuditorPipeline:
         todas_filas_f1 = parsear_furips(ruta_furips1, f1.NUM_COLUMNAS) or []
         todas_filas_f2 = parsear_furips(ruta_furips2, f2.NUM_COLUMNAS)
         todas_filas_f2_original = [list(fila) for fila in todas_filas_f2]
+        baseline_archivo_f2 = self._resumen_economico_furips2(todas_filas_f2_original)
         procesador_2103 = Glosa2103FechasProcessor()
         procesador_2108 = Glosa2108Processor(log_fn=self.log)
         procesador_tipo_servicio = GlosaTipoServicioProcessor()
+        glosas_2108_por_factura: Dict[str, List[Glosa]] = {}
+        for glosa in glosas:
+            if self._es_glosa_2108_procedimiento(glosa):
+                glosas_2108_por_factura.setdefault(glosa.factura, []).append(glosa)
+        facturas_2108_procesadas: set[str] = set()
 
         # 2. Procesar
         for i, glosa in enumerate(glosas, 1):
@@ -347,6 +495,35 @@ class AuditorPipeline:
                         todas_filas_f2,
                         procesador_tipo_servicio,
                     )
+                    continue
+
+                if self._es_glosa_2108_procedimiento(glosa):
+                    if glosa.factura in facturas_2108_procesadas:
+                        self.log(f"  ℹ Factura {glosa.factura} ya fue procesada en bloque para 2108 Procedimientos.")
+                        continue
+
+                    año, _ = self._buscar_factura_furips1_en_mem(todas_filas_f1, glosa.factura)
+                    if not año:
+                        año = "2024"
+                    glosas_factura = glosas_2108_por_factura.get(glosa.factura, [glosa])
+                    self.log(f"  ↳ Procesando 2108 Procedimientos por factura ({len(glosas_factura)} glosas agrupadas).")
+                    texto_enriquecido, texto_fisico = self._construir_contexto_factura_2108(
+                        glosa.factura,
+                        glosas_factura,
+                        todas_filas_f2,
+                        invoice_dir,
+                    )
+                    resultado_factura = procesador_2108.procesar_factura_procedimientos(
+                        glosas_factura,
+                        texto_enriquecido,
+                        texto_fisico,
+                        todas_filas_f2_original,
+                        todas_filas_f2,
+                        año,
+                    )
+                    todas_filas_f2 = resultado_factura.todas_filas_f2
+                    self._registrar_resultados_factura_2108(resultado_factura)
+                    facturas_2108_procesadas.add(glosa.factura)
                     continue
 
                 año, _ = self._buscar_factura_furips1_en_mem(todas_filas_f1, glosa.factura)
@@ -586,6 +763,29 @@ class AuditorPipeline:
                 )
                 self.log(f"  ✗ Error en {glosa.factura}: {str(e)}", "ERROR")
                 self.log(traceback.format_exc(), "DEBUG")
+
+        resumen_actual_f2 = self._resumen_economico_furips2(todas_filas_f2)
+        if (
+            resumen_actual_f2["checksum"] != baseline_archivo_f2["checksum"]
+            or resumen_actual_f2["total_global"] != baseline_archivo_f2["total_global"]
+        ):
+            diferencias = self._diff_totales_factura(baseline_archivo_f2, resumen_actual_f2)
+            detalle_diff = ", ".join(diferencias) if diferencias else "No se pudo resumir el delta por factura."
+            mensaje_guardrail = (
+                "Blindaje global FURIPS2 activado: el archivo final no conserva el perfil económico del "
+                f"reacondicionado base (checksum {baseline_archivo_f2['checksum'][:12]} -> {resumen_actual_f2['checksum'][:12]}). "
+                f"Diferencias detectadas: {detalle_diff}. Se revierte FURIPS2 al snapshot seguro de entrada."
+            )
+            self.errores.append({
+                "factura": "GLOBAL",
+                "fila_num": "",
+                "campo": "FURIPS2 GLOBAL",
+                "valor": "CHECKSUM_ECONOMICO",
+                "mensaje": mensaje_guardrail,
+                "severidad": "CRÍTICO",
+            })
+            self.log(f"  ✗ {mensaje_guardrail}", "ERROR")
+            todas_filas_f2 = [list(fila) for fila in todas_filas_f2_original]
 
         # 3. Guardar FURIPS corregido (obligatorio)
         os.makedirs(salida_dir, exist_ok=True)

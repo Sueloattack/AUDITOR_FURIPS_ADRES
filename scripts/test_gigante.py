@@ -3,7 +3,11 @@ import json
 import logging
 import sys
 import argparse
+import re
 from datetime import datetime
+
+import openpyxl
+import pandas as pd
 
 # Asegurar que el directorio raíz está en el path (independiente del CWD)
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13,7 +17,6 @@ os.chdir(_ROOT)   # CWD = raíz del proyecto para que los paths relativos funcio
 import config
 from pipeline import AuditorPipeline
 from services.furips_reacondicionador import reacondicionar_desde_excel
-from services.post_reforzar_2108_v2 import reforzar_post_2108_v2
 from services.parser import parsear_furips, get_campo
 from schemas import furips2_schema as f2
 
@@ -30,8 +33,100 @@ logging.basicConfig(
     ]
 )
 
-def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
-    print("--- Iniciando prueba gigante: reacondicionamiento + auditoria ---")
+PATRONES_FACTURA = [r"factura", r"n[úu]mero.*cuenta", r"cuenta.*cobro", r"num.*fact"]
+PATRONES_CODIGO = [r"c[oó]digo.*glosa", r"glosa.*c[oó]digo", r"cod.*glosa", r"tipo.*glosa"]
+PATRONES_DESC = [r"anotaci[oó]n", r"observaci[oó]n", r"texto.*glosa", r"descripci[oó]n.*glosa", r"motivo"]
+PATRONES_DESC_SEC = [r"descripci[oó]n.*glosa", r"texto.*glosa"]
+
+
+def _encontrar_columna(df: pd.DataFrame, patrones: list[str]) -> str | None:
+    for patron in patrones:
+        for col in df.columns:
+            if re.search(patron, str(col), re.IGNORECASE):
+                return str(col)
+    return None
+
+
+def _extraer_codigo_de_desc(texto: str) -> str:
+    if not texto:
+        return ""
+    match = re.search(r"\b(\d{4})\b", str(texto))
+    return match.group(1) if match else ""
+
+
+def _cargar_hojas_excel(ruta_excel: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    workbook = openpyxl.load_workbook(ruta_excel, data_only=True)
+    ws1 = workbook["Hoja1"] if "Hoja1" in workbook.sheetnames else workbook[workbook.sheetnames[0]]
+    ws2 = workbook["Hoja2"] if "Hoja2" in workbook.sheetnames else workbook[workbook.sheetnames[1]]
+
+    headers_1 = [cell.value for cell in next(ws1.iter_rows(min_row=1, max_row=1))]
+    headers_2 = [cell.value for cell in next(ws2.iter_rows(min_row=1, max_row=1))]
+    df1 = pd.DataFrame(list(ws1.iter_rows(min_row=2, values_only=True)), columns=headers_1)
+    df2 = pd.DataFrame(list(ws2.iter_rows(min_row=2, values_only=True)), columns=headers_2)
+    return df1, df2
+
+
+def _filtrar_excel_2108_procedimientos(ruta_excel: str, ruta_salida_excel: str) -> dict:
+    df1, df2 = _cargar_hojas_excel(ruta_excel)
+
+    col_factura = _encontrar_columna(df1, PATRONES_FACTURA)
+    col_codigo = _encontrar_columna(df1, PATRONES_CODIGO)
+    col_desc = _encontrar_columna(df1, PATRONES_DESC)
+    col_desc_sec = _encontrar_columna(df1, PATRONES_DESC_SEC)
+    col_tipo_elemento = _encontrar_columna(df1, [r"tipo.*elemento", r"elemento"])
+    col_desc_glosa = "Descripción Glosa" if "Descripción Glosa" in df1.columns else col_desc_sec
+
+    if not col_factura:
+        raise ValueError("No se encontró columna de factura en Hoja1.")
+    if not col_tipo_elemento:
+        raise ValueError("No se encontró columna de tipo de elemento en Hoja1.")
+
+    codigos = []
+    for _, row in df1.iterrows():
+        codigo = ""
+        if col_desc_glosa:
+            texto_glosa = str(row[col_desc_glosa]).strip() if row.get(col_desc_glosa) is not None else ""
+            if re.search(r"(^|\b)2108\s*-", texto_glosa, re.IGNORECASE):
+                codigo = "2108"
+        if not codigo:
+            codigo = str(row[col_codigo]).strip() if col_codigo and row.get(col_codigo) is not None else ""
+        if not codigo or codigo.lower() == "nan":
+            codigo = _extraer_codigo_de_desc(str(row[col_desc]).strip() if col_desc and row.get(col_desc) is not None else "")
+            if not codigo and col_desc_sec:
+                codigo = _extraer_codigo_de_desc(str(row[col_desc_sec]).strip() if row.get(col_desc_sec) is not None else "")
+        codigos.append(codigo)
+
+    df1 = df1.copy()
+    df1["__codigo_glosa_filtrado__"] = codigos
+    mask_2108_proc = (
+        df1["__codigo_glosa_filtrado__"].astype(str).str.strip() == "2108"
+    ) & (
+        df1[col_tipo_elemento].astype(str).str.strip().str.lower() == "procedimientos"
+    )
+    df1_2108 = df1[mask_2108_proc].copy()
+    if df1_2108.empty:
+        raise ValueError("No se encontraron glosas 2108 de procedimientos en el Excel.")
+
+    facturas_2108 = set(df1_2108[col_factura].astype(str).str.strip())
+    col_factura_h2 = "Número de Factura" if "Número de Factura" in df2.columns else _encontrar_columna(df2, PATRONES_FACTURA)
+    if not col_factura_h2:
+        raise ValueError("No se encontró columna de factura en Hoja2.")
+
+    df2_2108 = df2[df2[col_factura_h2].astype(str).str.strip().isin(facturas_2108)].copy()
+    df1_2108 = df1_2108.drop(columns=["__codigo_glosa_filtrado__"])
+
+    with pd.ExcelWriter(ruta_salida_excel, engine="openpyxl") as writer:
+        df1_2108.to_excel(writer, sheet_name="Hoja1", index=False)
+        df2_2108.to_excel(writer, sheet_name="Hoja2", index=False)
+
+    return {
+        "glosas_2108_procedimientos": int(len(df1_2108)),
+        "facturas_2108_procedimientos": int(len(facturas_2108)),
+        "ruta_excel_filtrado": ruta_salida_excel,
+    }
+
+def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = False):
+    print("--- Iniciando prueba gigante: reacondicionamiento + auditoria solo 2108 procedimientos ---")
     print(f"--- Modo target de reacondicionamiento: {modo_target} ---")
     
     ruta_excel = "testjuanito2.xlsx"
@@ -40,6 +135,12 @@ def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
     salida_dir = os.path.abspath(os.path.join(config.OUTPUT_DIR, "test_gigante"))
     salida_reac_dir = os.path.join(salida_dir, "reacondicionado")
     salida_aud_dir = os.path.join(salida_dir, "auditoria")
+    os.makedirs(salida_dir, exist_ok=True)
+
+    ruta_excel_filtrado = os.path.join(salida_dir, "excel_solo_2108_procedimientos.xlsx")
+    filtro = _filtrar_excel_2108_procedimientos(ruta_excel, ruta_excel_filtrado)
+    print(f"--- Excel filtrado: {ruta_excel_filtrado} ---")
+    print(json.dumps(filtro, indent=2, ensure_ascii=False))
     
     invoice_dir = os.path.join(os.getcwd(), "Pruebas")
     job_id_reac = "test_gigante_reac"
@@ -47,7 +148,7 @@ def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
 
     try:
         resultado_reac = reacondicionar_desde_excel(
-            ruta_excel=ruta_excel,
+            ruta_excel=ruta_excel_filtrado,
             ruta_furips1=ruta_f1,
             ruta_furips2=ruta_f2,
             salida_dir=salida_reac_dir,
@@ -60,7 +161,10 @@ def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
         print(f"Resultados en: {salida_reac_dir}")
         print(json.dumps(resultado_reac.get("resumen_control"), indent=2, ensure_ascii=False))
 
+        ruta_f1_reac = resultado_reac.get("furips1_reacondicionado")
         ruta_f2_reac = resultado_reac.get("furips2_reacondicionado")
+        if not ruta_f1_reac or not os.path.exists(ruta_f1_reac):
+            raise RuntimeError("No se generó el FURIPS1 reacondicionado para la auditoría.")
         if not ruta_f2_reac or not os.path.exists(ruta_f2_reac):
             raise RuntimeError("No se generó el FURIPS2 reacondicionado para la auditoría.")
 
@@ -95,8 +199,8 @@ def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
         print("\n--- Iniciando auditoría sobre FURIPS2 reacondicionado ---")
         pipeline = AuditorPipeline(logger_cb=lambda msg, lvl: logging.info(msg))
         resultado_aud = pipeline.ejecutar(
-            ruta_excel=os.path.abspath(ruta_excel),
-            ruta_furips1=os.path.abspath(ruta_f1),
+            ruta_excel=os.path.abspath(ruta_excel_filtrado),
+            ruta_furips1=os.path.abspath(ruta_f1_reac),
             ruta_furips2=os.path.abspath(ruta_f2_reac),
             salida_dir=salida_aud_dir,
             job_id=job_id_aud,
@@ -107,43 +211,18 @@ def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
         print(f"Resultados en: {salida_aud_dir}")
         print(json.dumps(resultado_aud.get("resumen"), indent=2, ensure_ascii=False))
 
-        resultado_post = {"omitido": True, "motivo": "postprocesamiento deshabilitado por bandera"}
-        if ejecutar_post:
-            print("\n--- Ejecutando post-auditoria 2108 segura sobre reacondicionado ---")
-            reporte_excel = resultado_aud.get("reporte_excel")
-            furips2_corregido = resultado_aud.get("furips2_corregido")
-            if not reporte_excel or not os.path.exists(reporte_excel):
-                raise RuntimeError("No se encontró reporte_excel para ejecutar post-refuerzo 2108 v2.")
-            if not furips2_corregido or not os.path.exists(furips2_corregido):
-                raise RuntimeError("No se encontró furips2_corregido para ejecutar post-refuerzo 2108 v2.")
-
-            facturas_zip = os.path.join(invoice_dir, "FACTURAS.zip")
-            if not os.path.exists(facturas_zip):
-                raise RuntimeError(f"No se encontró ZIP de facturas requerido: {facturas_zip}")
-
-            reporte_post = os.path.join(salida_aud_dir, f"reporte_auditoria_final_{job_id_aud}.xlsx")
-            furips2_post = os.path.join(salida_aud_dir, f"FURIPS2_corregido_final_{job_id_aud}.txt")
-
-            resultado_post = reforzar_post_2108_v2(
-                report_path=reporte_excel,
-                furips2_corr_path=furips2_corregido,
-                furips2_orig_path=os.path.abspath(ruta_f2),
-                furips2_reac_path=os.path.abspath(ruta_f2_reac),
-                facturas_zip_path=os.path.abspath(facturas_zip),
-                out_report_path=reporte_post,
-                out_furips2_path=furips2_post,
-                mode="seguro",
-                log_fn=lambda msg: logging.info(msg),
-            )
-
-            print("\n--- Post-auditoria 2108 segura completada ---")
-            print(json.dumps(resultado_post, indent=2, ensure_ascii=False))
-        else:
-            print("\n--- Post-auditoria omitida por configuración (--sin-post) ---")
+        resultado_post = {
+            "omitido": True,
+            "motivo": "Postauditoría 2108 desactivada: el flujo de prueba termina en la auditoría sobre reacondicionado.",
+        }
+        print("\n--- Post-auditoria 2108 desactivada en este flujo ---")
 
         print("\n--- Resumen combinado ---")
         print(json.dumps({
             "reacondicionamiento": {
+                "excel_filtrado": ruta_excel_filtrado,
+                "filtro": filtro,
+                "furips1_reacondicionado": ruta_f1_reac,
                 "furips2_reacondicionado": ruta_f2_reac,
                 "duracion_humana": resultado_reac.get("duracion_humana"),
                 "resumen_control": resultado_reac.get("resumen_control"),
@@ -167,4 +246,4 @@ if __name__ == "__main__":
     parser.add_argument("--modo", default="glosado", choices=["glosado", "reclamado", "auto"])
     parser.add_argument("--sin-post", action="store_true", help="Omitir post-auditoria 2108")
     args = parser.parse_args()
-    run_test_gigante(args.modo, ejecutar_post=not args.sin_post)
+    run_test_gigante(args.modo, ejecutar_post=False)
