@@ -30,7 +30,7 @@ logging.basicConfig(
     ]
 )
 
-def run_test_gigante(modo_target: str = "glosado"):
+def run_test_gigante(modo_target: str = "glosado", ejecutar_post: bool = True):
     print("--- Iniciando prueba gigante: reacondicionamiento + auditoria ---")
     print(f"--- Modo target de reacondicionamiento: {modo_target} ---")
     
@@ -107,35 +107,39 @@ def run_test_gigante(modo_target: str = "glosado"):
         print(f"Resultados en: {salida_aud_dir}")
         print(json.dumps(resultado_aud.get("resumen"), indent=2, ensure_ascii=False))
 
-        print("\n--- Ejecutando post-auditoria 2108 segura sobre reacondicionado ---")
-        reporte_excel = resultado_aud.get("reporte_excel")
-        furips2_corregido = resultado_aud.get("furips2_corregido")
-        if not reporte_excel or not os.path.exists(reporte_excel):
-            raise RuntimeError("No se encontró reporte_excel para ejecutar post-refuerzo 2108 v2.")
-        if not furips2_corregido or not os.path.exists(furips2_corregido):
-            raise RuntimeError("No se encontró furips2_corregido para ejecutar post-refuerzo 2108 v2.")
+        resultado_post = {"omitido": True, "motivo": "postprocesamiento deshabilitado por bandera"}
+        if ejecutar_post:
+            print("\n--- Ejecutando post-auditoria 2108 segura sobre reacondicionado ---")
+            reporte_excel = resultado_aud.get("reporte_excel")
+            furips2_corregido = resultado_aud.get("furips2_corregido")
+            if not reporte_excel or not os.path.exists(reporte_excel):
+                raise RuntimeError("No se encontró reporte_excel para ejecutar post-refuerzo 2108 v2.")
+            if not furips2_corregido or not os.path.exists(furips2_corregido):
+                raise RuntimeError("No se encontró furips2_corregido para ejecutar post-refuerzo 2108 v2.")
 
-        facturas_zip = os.path.join(invoice_dir, "FACTURAS.zip")
-        if not os.path.exists(facturas_zip):
-            raise RuntimeError(f"No se encontró ZIP de facturas requerido: {facturas_zip}")
+            facturas_zip = os.path.join(invoice_dir, "FACTURAS.zip")
+            if not os.path.exists(facturas_zip):
+                raise RuntimeError(f"No se encontró ZIP de facturas requerido: {facturas_zip}")
 
-        reporte_post = os.path.join(salida_aud_dir, f"reporte_auditoria_final_{job_id_aud}.xlsx")
-        furips2_post = os.path.join(salida_aud_dir, f"FURIPS2_corregido_final_{job_id_aud}.txt")
+            reporte_post = os.path.join(salida_aud_dir, f"reporte_auditoria_final_{job_id_aud}.xlsx")
+            furips2_post = os.path.join(salida_aud_dir, f"FURIPS2_corregido_final_{job_id_aud}.txt")
 
-        resultado_post = reforzar_post_2108_v2(
-            report_path=reporte_excel,
-            furips2_corr_path=furips2_corregido,
-            furips2_orig_path=os.path.abspath(ruta_f2),
-            furips2_reac_path=os.path.abspath(ruta_f2_reac),
-            facturas_zip_path=os.path.abspath(facturas_zip),
-            out_report_path=reporte_post,
-            out_furips2_path=furips2_post,
-            mode="seguro",
-            log_fn=lambda msg: logging.info(msg),
-        )
+            resultado_post = reforzar_post_2108_v2(
+                report_path=reporte_excel,
+                furips2_corr_path=furips2_corregido,
+                furips2_orig_path=os.path.abspath(ruta_f2),
+                furips2_reac_path=os.path.abspath(ruta_f2_reac),
+                facturas_zip_path=os.path.abspath(facturas_zip),
+                out_report_path=reporte_post,
+                out_furips2_path=furips2_post,
+                mode="seguro",
+                log_fn=lambda msg: logging.info(msg),
+            )
 
-        print("\n--- Post-auditoria 2108 segura completada ---")
-        print(json.dumps(resultado_post, indent=2, ensure_ascii=False))
+            print("\n--- Post-auditoria 2108 segura completada ---")
+            print(json.dumps(resultado_post, indent=2, ensure_ascii=False))
+        else:
+            print("\n--- Post-auditoria omitida por configuración (--sin-post) ---")
 
         print("\n--- Resumen combinado ---")
         print(json.dumps({
@@ -161,5 +165,6 @@ def run_test_gigante(modo_target: str = "glosado"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ejecuta reacondicionamiento gigante")
     parser.add_argument("--modo", default="glosado", choices=["glosado", "reclamado", "auto"])
+    parser.add_argument("--sin-post", action="store_true", help="Omitir post-auditoria 2108")
     args = parser.parse_args()
-    run_test_gigante(args.modo)
+    run_test_gigante(args.modo, ejecutar_post=not args.sin_post)

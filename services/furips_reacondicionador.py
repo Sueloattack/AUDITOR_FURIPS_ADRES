@@ -660,6 +660,14 @@ def reacondicionar_desde_excel(
 	validacion_df = _crear_validacion(out_df_final, df2_recon)
 
 	nuevo_f2 = _dataframe_a_filas_furips(out_df_final)
+	totales_f2_por_factura: Dict[str, Dict[str, int]] = {}
+	for _, row_out in out_df_final.iterrows():
+		factura_out = str(row_out.get("factura") or "").strip()
+		if not factura_out:
+			continue
+		acum = totales_f2_por_factura.setdefault(factura_out, {"vtf": 0, "vtr": 0})
+		acum["vtf"] += _to_int(row_out.get("vtf", 0))
+		acum["vtr"] += _to_int(row_out.get("vtr", 0))
 	conciliacion_f2: Dict[str, Tuple[int, int]] = {}
 	for _, row in validacion_df.iterrows():
 		factura = str(row.get("Número de Factura") or row.get("factura") or "").strip()
@@ -670,11 +678,13 @@ def reacondicionar_desde_excel(
 		factura = str(get_campo(fila, f1.IDX_FACTURA) or "").strip()
 		if factura not in facturas_elegibles:
 			continue
-		valor_objetivo = int(por_factura[factura].get("valor_objetivo", 0))
+		totales_f2 = totales_f2_por_factura.get(factura, {"vtf": 0, "vtr": 0})
+		valor_f1_96 = int(max(0, _to_int(totales_f2.get("vtf", 0))))
+		valor_f1_97 = int(max(0, _to_int(totales_f2.get("vtr", 0))))
 		fila_out = list(fila)
 		fila_out[f1.IDX_FACTURA] = factura
-		fila_out[96] = str(max(0, valor_objetivo))
-		fila_out[97] = str(max(0, valor_objetivo))
+		fila_out[96] = str(valor_f1_96)
+		fila_out[97] = str(valor_f1_97)
 		nuevo_f1.append(fila_out)
 
 	os.makedirs(salida_dir, exist_ok=True)

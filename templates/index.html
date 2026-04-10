@@ -204,6 +204,11 @@
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
       Comenzar Auditoría
     </button>
+    <button id="btn-editor" onclick="abrirEditor()" disabled
+      class="ml-3 flex items-center gap-3 px-6 py-4 rounded-2xl bg-amber-700 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-base shadow-xl transition-all">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+      Editor FURIPS
+    </button>
   </div>
 
   <div class="flex justify-center">
@@ -373,6 +378,7 @@
   function checkReadyToProcess() {
     const ready = uploadedFiles.furips1 && uploadedFiles.furips2 && uploadedFiles.excel;
     document.getElementById('btn-reacondicionar').disabled = !ready;
+    document.getElementById('btn-editor').disabled = !ready;
   }
 
   // ─── Probar DB ────────────────────────────────────────────────────
@@ -433,8 +439,21 @@
     }
 
     currentJobId = uploadRes.job_id;
-    toast(`✓ Archivos subidos (job ${currentJobId})`, 'success');
+    document.getElementById('btn-editor').disabled = false;
+    const cruce = uploadRes.cruce_radicacion || {};
+    const factCruce = Number(cruce.facturas_con_radicacion || 0);
+    const filasCruce = Number(cruce.filas_actualizadas_furips1 || 0);
+    const extraCruce = (factCruce || filasCruce)
+      ? ` | Cruce ADRES: ${factCruce} facturas, ${filasCruce} filas FURIPS1`
+      : '';
+    toast(`✓ Archivos subidos (job ${currentJobId})${extraCruce}`, 'success');
     return true;
+  }
+
+  async function abrirEditor() {
+    const okSubida = await _subirArchivosSiNoExisteJob();
+    if (!okSubida || !currentJobId) return;
+    window.location.href = `/editor/${currentJobId}`;
   }
 
   async function iniciarReacondicionamiento() {
@@ -632,10 +651,13 @@
   function resetearBtn() {
     const btnReac = document.getElementById('btn-reacondicionar');
     const btnAud = document.getElementById('btn-auditar');
-    btnReac.disabled = !(uploadedFiles.furips1 && uploadedFiles.furips2 && uploadedFiles.excel);
+    const btnEditor = document.getElementById('btn-editor');
+    const ready = uploadedFiles.furips1 && uploadedFiles.furips2 && uploadedFiles.excel;
+    btnReac.disabled = !ready;
     btnReac.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Reacondicionar`;
     btnAud.disabled = !reacondicionadoOk;
     btnAud.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Comenzar Auditoría`;
+    btnEditor.disabled = !ready;
   }
 
   function resetearUI() {
@@ -661,6 +683,7 @@
     resetearBtn();
     document.getElementById('btn-reacondicionar').disabled = true;
     document.getElementById('btn-auditar').disabled = true;
+    document.getElementById('btn-editor').disabled = true;
   }
 
   function toast(msg, tipo = 'info') {

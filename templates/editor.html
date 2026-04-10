@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Editor FURIPS</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: linear-gradient(120deg, #0b1020 0%, #131a2d 55%, #0f1f3a 100%); }
+    .glass { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(10px); }
+    .tab-active { background: #1d4ed8; color: #fff; }
+    .cell { min-width: 140px; }
+    .rownum { min-width: 70px; }
+    .sticky-head { position: sticky; top: 0; z-index: 10; }
+    .selected-cell { outline: 2px solid #22d3ee; background: #052234; }
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen">
+  <div id="loading-overlay" class="fixed inset-0 bg-slate-950/80 hidden items-center justify-center z-[100]">
+    <div class="glass rounded-2xl px-6 py-5 text-center max-w-md mx-4">
+      <div class="w-8 h-8 mx-auto border-4 border-cyan-400/30 border-t-cyan-300 rounded-full animate-spin"></div>
+      <p id="loading-text" class="mt-3 text-sm text-slate-100">Cargando editor...</p>
+      <p class="mt-1 text-xs text-slate-300">Este proceso puede tardar en cargues grandes.</p>
+    </div>
+  </div>
+
+  <div class="max-w-[96vw] mx-auto py-6 px-4 space-y-4">
+    <div class="glass rounded-2xl p-4 flex flex-wrap gap-3 items-center justify-between">
+      <div>
+        <h1 class="text-xl font-bold">Editor FURIPS</h1>
+        <p class="text-xs text-slate-300">Job: {{ job_id }}</p>
+      </div>
+      <div class="flex gap-2">
+        <button id="btn-recalc" class="px-4 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-sm font-semibold">Recalcular Resumen</button>
+        <button id="btn-export" class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-sm font-semibold">Exportar ZIP</button>
+      </div>
+    </div>
+
+    <div id="error-banner" class="hidden glass rounded-xl p-3 text-red-300 text-sm"></div>
+
+    <div class="glass rounded-2xl p-3 flex flex-wrap gap-2 items-center">
+      <button class="tab-btn tab-active px-3 py-2 rounded-lg text-sm font-semibold" data-tab="furips1">FURIPS 1</button>
+      <button class="tab-btn px-3 py-2 rounded-lg text-sm font-semibold bg-slate-700" data-tab="furips2">FURIPS 2</button>
+      <button class="tab-btn px-3 py-2 rounded-lg text-sm font-semibold bg-slate-700" data-tab="resumen">Resumen</button>
+      <div class="ml-auto flex items-center gap-2">
+        <input id="global-filter" class="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm" placeholder="Filtrar (texto global)"/>
+        <button id="btn-insert-row" class="px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-sm font-semibold">Insertar fila</button>
+        <button id="btn-move-row" class="px-3 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-sm font-semibold">Mover fila</button>
+        <button id="btn-freeze-row" class="px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-600 text-sm font-semibold">Inmovilizar fila</button>
+        <button id="btn-freeze-col" class="px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-600 text-sm font-semibold">Inmovilizar columna</button>
+        <button id="btn-freeze-clear" class="px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Quitar inmovilizacion</button>
+        <button id="btn-insert-col" class="px-3 py-2 rounded-lg bg-violet-700 hover:bg-violet-600 text-sm font-semibold">Insertar columna auxiliar</button>
+      </div>
+    </div>
+
+    <div id="panel-furips1" class="tab-panel glass rounded-2xl p-3">
+      <div class="overflow-auto max-h-[70vh]">
+        <table id="table-furips1" class="w-full text-xs border-separate border-spacing-0"></table>
+      </div>
+    </div>
+
+    <div id="panel-furips2" class="tab-panel hidden glass rounded-2xl p-3">
+      <div class="overflow-auto max-h-[70vh]">
+        <table id="table-furips2" class="w-full text-xs border-separate border-spacing-0"></table>
+      </div>
+    </div>
+
+    <div id="panel-resumen" class="tab-panel hidden glass rounded-2xl p-3">
+      <div class="overflow-auto max-h-[70vh]">
+        <table id="table-resumen" class="w-full text-xs border-separate border-spacing-0"></table>
+      </div>
+    </div>
+
+    <div class="glass rounded-xl p-2 text-xs text-slate-200 flex items-center gap-4">
+      <span id="selection-stats">Seleccion: 0 celdas</span>
+      <span id="selection-sum">Suma: $0</span>
+    </div>
+  </div>
+
+<script>
+  const JOB_ID = "{{ job_id }}";
+  const SERVER_ERROR = {{ 'null' if not error else error|tojson }};
+  const MAX_ROWS_RENDER = 400;
+
+  let workbook = null;
+  let activeTab = 'furips1';
+  let isSelecting = false;
+  let anchorCell = null;
+  let selectedInputs = [];
+  let columnFilters = { furips1: [], furips2: [] };
+  let resumenColumnFilters = [];
+  let freeze = { furips1: { row: null, col: null }, furips2: { row: null, col: null }, resumen: { row: null, col: null } };
+  const STICKY_LEFT_ROWNUM = 70;
+  const STICKY_TOP_DATA = 72;
+
+  function showError(msg) {
+    const el = document.getElementById('error-banner');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  function hideError() {
+    document.getElementById('error-banner').classList.add('hidden');
+  }
+
+  function setLoading(active, message = 'Procesando...') {
+    const overlay = document.getElementById('loading-overlay');
+    const text = document.getElementById('loading-text');
+    text.textContent = message;
+    if (active) {
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    } else {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }
+  }
+
+  function formatMoney(n) {
+    const num = Number(n || 0);
+    return '$' + num.toLocaleString('es-CO');
+  }
+
+  function parseNumber(value) {
+    if (value == null) return null;
+    const raw = String(value).trim();
+    if (!raw) return null;
+    const clean = raw.replace(/\$/g, '').replace(/\s+/g, '').replace(/\./g, '').replace(/,/g, '');
+    if (!/^-?\d+$/.test(clean)) return null;
+    return Number(clean);
+  }
+
+  function updateSelectionStats() {
+    let sum = 0;
+    let numericCount = 0;
+    for (const input of selectedInputs) {
+      const n = parseNumber(input.value);
+      if (n !== null && Number.isFinite(n)) {
+        sum += n;
+        numericCount += 1;
+      }
+    }
+    document.getElementById('selection-stats').textContent = `Seleccion: ${selectedInputs.length} celdas (${numericCount} numericas)`;
+    document.getElementById('selection-sum').textContent = `Suma: ${formatMoney(sum)}`;
+  }
+
+  function clearSelection() {
+    for (const input of selectedInputs) {
+      input.classList.remove('selected-cell');
+    }
+    selectedInputs = [];
+    updateSelectionStats();
+  }
+
+  function getActiveTableId() {
+    if (activeTab === 'furips1') return 'table-furips1';
+    if (activeTab === 'furips2') return 'table-furips2';
+    return null;
+  }
+
+  function selectRect(r1, c1, r2, c2) {
+    const tableId = getActiveTableId();
+    if (!tableId) return;
+    const table = document.getElementById(tableId);
+    if (!table) return;
+
+    clearSelection();
+    const minR = Math.min(r1, r2);
+    const maxR = Math.max(r1, r2);
+    const minC = Math.min(c1, c2);
+    const maxC = Math.max(c1, c2);
+
+    const inputs = table.querySelectorAll('input[data-row][data-abscol]');
+    inputs.forEach(input => {
+      const row = Number(input.dataset.row);
+      const col = Number(input.dataset.abscol);
+      if (row >= minR && row <= maxR && col >= minC && col <= maxC) {
+        input.classList.add('selected-cell');
+        selectedInputs.push(input);
+      }
+    });
+
+    updateSelectionStats();
+  }
+
+  function onCellMouseDown(ev) {
+    if (activeTab === 'resumen') return;
+    if (ev.button !== 0) return;
+    const input = ev.target;
+    isSelecting = true;
+    anchorCell = { row: Number(input.dataset.row), col: Number(input.dataset.abscol) };
+    selectRect(anchorCell.row, anchorCell.col, anchorCell.row, anchorCell.col);
+  }
+
+  function onCellMouseEnter(ev) {
+    if (!isSelecting || !anchorCell) return;
+    const input = ev.target;
+    const row = Number(input.dataset.row);
+    const col = Number(input.dataset.abscol);
+    selectRect(anchorCell.row, anchorCell.col, row, col);
+  }
+
+  async function loadWorkbook() {
+    setLoading(true, 'Cargando datos del editor...');
+    const ts = Date.now();
+    try {
+      const res = await fetch(`/api/editor/${JOB_ID}/workbook?_ts=${ts}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'No se pudo cargar workbook');
+      workbook = data.workbook;
+      renderActive();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function getActiveSheet() {
+    return workbook[activeTab];
+  }
+
+  function ensureFilterState(sheetName, totalCols) {
+    const arr = columnFilters[sheetName] || [];
+    while (arr.length < totalCols) arr.push('');
+    if (arr.length > totalCols) arr.length = totalCols;
+    columnFilters[sheetName] = arr;
+  }
+
+  function ensureResumenFilterState(totalCols) {
+    while (resumenColumnFilters.length < totalCols) resumenColumnFilters.push('');
+    if (resumenColumnFilters.length > totalCols) resumenColumnFilters.length = totalCols;
+  }
+
+  function onColumnFilterInput(ev) {
+    const idx = Number(ev.target.dataset.fcol);
+    ensureFilterState(activeTab, idx + 1);
+    columnFilters[activeTab][idx] = (ev.target.value || '').toLowerCase().trim();
+    renderActive();
+  }
+
+  function onResumenFilterInput(ev) {
+    const idx = Number(ev.target.dataset.rfcol);
+    ensureResumenFilterState(idx + 1);
+    resumenColumnFilters[idx] = (ev.target.value || '').toLowerCase().trim();
+    renderActive();
+  }
+
+  function getFreezeState() {
+    return freeze[activeTab] || { row: null, col: null };
+  }
+
+  function freezeRow() {
+    const txt = prompt('Inmovilizar fila # (segun numeracion visible)');
+    if (!txt) return;
+    const n = Number(txt);
+    if (!Number.isInteger(n) || n <= 0) throw new Error('Fila invalida');
+    freeze[activeTab].row = n;
+    renderActive();
+  }
+
+  function freezeCol() {
+    const txt = prompt('Inmovilizar columna # (1=primera columna de datos)');
+    if (!txt) return;
+    const n = Number(txt);
+    if (!Number.isInteger(n) || n <= 0) throw new Error('Columna invalida');
+    freeze[activeTab].col = n;
+    renderActive();
+  }
+
+  function clearFreeze() {
+    freeze[activeTab] = { row: null, col: null };
+    renderActive();
+  }
+
+  function filteredRows(sheet) {
+    const q = (document.getElementById('global-filter').value || '').trim().toLowerCase();
+    const baseRows = sheet.rows || [];
+    const totalCols = (sheet.headers || []).length + (sheet.aux_headers || []).length;
+    ensureFilterState(activeTab, totalCols);
+    const cfilters = columnFilters[activeTab] || [];
+
+    const out = [];
+    for (let i = 0; i < baseRows.length; i++) {
+      const full = [...baseRows[i], ...(sheet.aux_rows?.[i] || [])].map(v => String(v ?? '').toLowerCase());
+      const joined = full.join(' | ');
+      if (q && !joined.includes(q)) continue;
+
+      let okCols = true;
+      for (let c = 0; c < cfilters.length; c++) {
+        const f = (cfilters[c] || '').trim();
+        if (!f) continue;
+        if (!(full[c] || '').includes(f)) {
+          okCols = false;
+          break;
+        }
+      }
+
+      if (okCols) out.push(i);
+    }
+    return out;
+  }
+
+  function renderSheet(sheetName, tableId) {
+    const sheet = workbook[sheetName];
+    const table = document.getElementById(tableId);
+    table.innerHTML = '';
+
+    const idxs = filteredRows(sheet).slice(0, MAX_ROWS_RENDER);
+    const fz = freeze[sheetName] || { row: null, col: null };
+
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    hr.className = 'sticky-head';
+
+    const thN = document.createElement('th');
+    thN.className = 'rownum bg-slate-900 border border-slate-700 px-2 py-2 text-left';
+    thN.textContent = '#';
+    thN.style.position = 'sticky';
+    thN.style.left = '0px';
+    thN.style.zIndex = '25';
+    hr.appendChild(thN);
+
+    [...(sheet.headers || []), ...(sheet.aux_headers || [])].forEach((h, colIndex) => {
+      const th = document.createElement('th');
+      th.className = 'cell bg-slate-900 border border-slate-700 px-2 py-2 text-left';
+      th.textContent = h;
+      th.title = h;
+      th.dataset.col = String(colIndex);
+      if (fz.col && (colIndex + 1) === fz.col) {
+        th.style.position = 'sticky';
+        th.style.left = `${STICKY_LEFT_ROWNUM}px`;
+        th.style.zIndex = '24';
+      }
+      hr.appendChild(th);
+    });
+
+    thead.appendChild(hr);
+
+    const fr = document.createElement('tr');
+    const fh0 = document.createElement('th');
+    fh0.className = 'rownum bg-slate-900 border border-slate-700 px-2 py-1 text-left';
+    fh0.textContent = 'Filtro';
+    fh0.style.position = 'sticky';
+    fh0.style.left = '0px';
+    fh0.style.zIndex = '25';
+    fr.appendChild(fh0);
+
+    const totalCols = (sheet.headers || []).length + (sheet.aux_headers || []).length;
+    ensureFilterState(sheetName, totalCols);
+
+    [...(sheet.headers || []), ...(sheet.aux_headers || [])].forEach((_, colIndex) => {
+      const th = document.createElement('th');
+      th.className = 'cell bg-slate-900 border border-slate-700 px-1 py-1';
+      const inp = document.createElement('input');
+      inp.className = 'w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs';
+      inp.placeholder = 'filtrar';
+      inp.dataset.fcol = String(colIndex);
+      inp.value = (columnFilters[sheetName] && columnFilters[sheetName][colIndex]) ? columnFilters[sheetName][colIndex] : '';
+      inp.addEventListener('input', onColumnFilterInput);
+      if (fz.col && (colIndex + 1) === fz.col) {
+        th.style.position = 'sticky';
+        th.style.left = `${STICKY_LEFT_ROWNUM}px`;
+        th.style.zIndex = '24';
+      }
+      th.appendChild(inp);
+      fr.appendChild(th);
+    });
+    thead.appendChild(fr);
+
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const rowIndex of idxs) {
+      const tr = document.createElement('tr');
+
+      const tdIdx = document.createElement('td');
+      tdIdx.className = 'rownum border border-slate-800 px-2 py-1 text-cyan-300';
+      tdIdx.textContent = String(rowIndex + 1);
+      tdIdx.style.position = 'sticky';
+      tdIdx.style.left = '0px';
+      tdIdx.style.zIndex = '20';
+      if (fz.row && (rowIndex + 1) === fz.row) {
+        tdIdx.style.top = `${STICKY_TOP_DATA}px`;
+        tdIdx.style.zIndex = '26';
+      }
+      tr.appendChild(tdIdx);
+
+      const base = sheet.rows[rowIndex] || [];
+      const aux = (sheet.aux_rows && sheet.aux_rows[rowIndex]) ? sheet.aux_rows[rowIndex] : [];
+      const full = [...base, ...aux];
+      const baseCount = (sheet.headers || []).length;
+
+      full.forEach((val, c) => {
+        const td = document.createElement('td');
+        td.className = 'cell border border-slate-800 px-1 py-1';
+
+        if (fz.col && (c + 1) === fz.col) {
+          td.style.position = 'sticky';
+          td.style.left = `${STICKY_LEFT_ROWNUM}px`;
+          td.style.zIndex = '19';
+        }
+        if (fz.row && (rowIndex + 1) === fz.row) {
+          td.style.position = td.style.position || 'sticky';
+          td.style.top = `${STICKY_TOP_DATA}px`;
+          td.style.zIndex = '23';
+        }
+
+        const input = document.createElement('input');
+        input.value = val ?? '';
+        input.className = 'w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs';
+        input.dataset.row = String(rowIndex);
+        input.dataset.col = String(c < baseCount ? c : c - baseCount);
+        input.dataset.abscol = String(c);
+        input.dataset.target = c < baseCount ? 'base' : 'aux';
+        input.addEventListener('change', onCellChanged);
+        input.addEventListener('mousedown', onCellMouseDown);
+        input.addEventListener('mouseenter', onCellMouseEnter);
+
+        td.appendChild(input);
+        tr.appendChild(td);
+      });
+
+      tbody.appendChild(tr);
+    }
+
+    table.appendChild(tbody);
+  }
+
+  function renderResumen() {
+    const table = document.getElementById('table-resumen');
+    table.innerHTML = '';
+    const allRows = workbook.resumen || [];
+    const fz = freeze.resumen || { row: null, col: null };
+
+    const headers = [
+      'Numero de Factura',
+      'Valor Reclamado',
+      'Valor Aprobado',
+      'Valor Glosado',
+      'VALOR FURIPS 1',
+      'VALOR FURIPS 2',
+      'DIFERENCIA FURIPS 1',
+      'DIFERENCIA FURIPS 2'
+    ];
+
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    headers.forEach((h, idx) => {
+      const th = document.createElement('th');
+      th.className = 'bg-slate-900 border border-slate-700 px-2 py-2 text-left sticky-head';
+      th.textContent = h;
+      if (fz.col && (idx + 1) === fz.col) {
+        th.style.position = 'sticky';
+        th.style.left = '0px';
+        th.style.zIndex = '26';
+      }
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+
+    const fr = document.createElement('tr');
+    ensureResumenFilterState(headers.length);
+    headers.forEach((_, idx) => {
+      const th = document.createElement('th');
+      th.className = 'bg-slate-900 border border-slate-700 px-1 py-1';
+      const inp = document.createElement('input');
+      inp.className = 'w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs';
+      inp.placeholder = 'filtrar';
+      inp.dataset.rfcol = String(idx);
+      inp.value = resumenColumnFilters[idx] || '';
+      inp.addEventListener('input', onResumenFilterInput);
+      if (fz.col && (idx + 1) === fz.col) {
+        th.style.position = 'sticky';
+        th.style.left = '0px';
+        th.style.zIndex = '25';
+      }
+      th.appendChild(inp);
+      fr.appendChild(th);
+    });
+    thead.appendChild(fr);
+    table.appendChild(thead);
+
+    const q = (document.getElementById('global-filter').value || '').trim().toLowerCase();
+    const rows = allRows.filter(r => {
+      const vals = [
+        String(r.numero_factura ?? ''),
+        String(r.valor_reclamado ?? ''),
+        String(r.valor_aprobado ?? ''),
+        String(r.valor_glosado ?? ''),
+        String(r.valor_furips_1 ?? ''),
+        String(r.valor_furips_2 ?? ''),
+        String(r.diferencia_furips_1 ?? ''),
+        String(r.diferencia_furips_2 ?? ''),
+      ].map(x => x.toLowerCase());
+
+      if (q && !vals.join(' | ').includes(q)) return false;
+      for (let i = 0; i < resumenColumnFilters.length; i++) {
+        const f = (resumenColumnFilters[i] || '').trim();
+        if (!f) continue;
+        if (!(vals[i] || '').includes(f)) return false;
+      }
+      return true;
+    });
+
+    const tbody = document.createElement('tbody');
+    for (let ridx = 0; ridx < rows.length; ridx++) {
+      const r = rows[ridx];
+      const tr = document.createElement('tr');
+      const vals = [
+        r.numero_factura,
+        formatMoney(r.valor_reclamado),
+        formatMoney(r.valor_aprobado),
+        formatMoney(r.valor_glosado),
+        formatMoney(r.valor_furips_1),
+        formatMoney(r.valor_furips_2),
+        formatMoney(r.diferencia_furips_1),
+        formatMoney(r.diferencia_furips_2),
+      ];
+      vals.forEach((v, cidx) => {
+        const td = document.createElement('td');
+        td.className = 'border border-slate-800 px-2 py-1 text-xs';
+        td.textContent = v;
+        if (fz.col && (cidx + 1) === fz.col) {
+          td.style.position = 'sticky';
+          td.style.left = '0px';
+          td.style.zIndex = '20';
+        }
+        if (fz.row && (ridx + 1) === fz.row) {
+          td.style.position = td.style.position || 'sticky';
+          td.style.top = `${STICKY_TOP_DATA}px`;
+          td.style.zIndex = '24';
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    clearSelection();
+  }
+
+  function renderActive() {
+    hideError();
+    if (!workbook) return;
+    if (activeTab === 'furips1') renderSheet('furips1', 'table-furips1');
+    if (activeTab === 'furips2') renderSheet('furips2', 'table-furips2');
+    if (activeTab === 'resumen') renderResumen();
+
+    const disableEdit = activeTab === 'resumen';
+    document.getElementById('btn-insert-row').disabled = disableEdit;
+    document.getElementById('btn-move-row').disabled = disableEdit;
+    document.getElementById('btn-insert-col').disabled = disableEdit;
+    document.getElementById('btn-insert-row').classList.toggle('opacity-50', disableEdit);
+    document.getElementById('btn-move-row').classList.toggle('opacity-50', disableEdit);
+    document.getElementById('btn-insert-col').classList.toggle('opacity-50', disableEdit);
+  }
+
+  async function patchOps(ops) {
+    setLoading(true, 'Guardando cambios...');
+    try {
+      const res = await fetch(`/api/editor/${JOB_ID}/patch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ops })
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'Error al guardar cambios');
+      workbook = data.workbook;
+      renderActive();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onCellChanged(ev) {
+    const row = Number(ev.target.dataset.row);
+    const col = Number(ev.target.dataset.col);
+    const target = ev.target.dataset.target;
+    const value = ev.target.value;
+    try {
+      await patchOps([
+        { type: 'edit_cell', sheet: activeTab, row, col, target, value }
+      ]);
+    } catch (e) {
+      showError(e.message);
+      await loadWorkbook();
+    }
+  }
+
+  async function insertRow() {
+    const sheet = getActiveSheet();
+    const at = (sheet.rows || []).length;
+    await patchOps([{ type: 'insert_row', sheet: activeTab, at }]);
+  }
+
+  async function insertAuxCol() {
+    const name = prompt('Nombre de la columna auxiliar');
+    if (!name) return;
+    await patchOps([{ type: 'insert_aux_col', sheet: activeTab, name }]);
+  }
+
+  async function moveRow() {
+    const fromTxt = prompt('Mover fila: numero de fila origen (1-based)');
+    if (!fromTxt) return;
+    const toTxt = prompt('Mover fila: numero de fila destino (1-based)');
+    if (!toTxt) return;
+    const from = Number(fromTxt) - 1;
+    const to = Number(toTxt) - 1;
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0) {
+      throw new Error('Indices invalidos');
+    }
+    await patchOps([{ type: 'move_row', sheet: activeTab, from, to }]);
+  }
+
+  async function recalculate() {
+    setLoading(true, 'Recalculando resumen...');
+    try {
+      const res = await fetch(`/api/editor/${JOB_ID}/recalculate`, { method: 'POST' });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'No se pudo recalcular');
+      workbook = data.workbook;
+      renderActive();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function exportZip() {
+    window.location.href = `/api/editor/${JOB_ID}/export`;
+  }
+
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.classList.remove('tab-active');
+      btn.classList.add('bg-slate-700');
+      if (btn.dataset.tab === tab) {
+        btn.classList.add('tab-active');
+        btn.classList.remove('bg-slate-700');
+      }
+    });
+
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById(`panel-${tab}`).classList.remove('hidden');
+    clearSelection();
+    renderActive();
+  }
+
+  function bind() {
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+    document.getElementById('global-filter').addEventListener('input', () => renderActive());
+    document.getElementById('btn-insert-row').addEventListener('click', async () => {
+      try { await insertRow(); } catch (e) { showError(e.message); }
+    });
+    document.getElementById('btn-move-row').addEventListener('click', async () => {
+      try { await moveRow(); } catch (e) { showError(e.message); }
+    });
+    document.getElementById('btn-insert-col').addEventListener('click', async () => {
+      try { await insertAuxCol(); } catch (e) { showError(e.message); }
+    });
+    document.getElementById('btn-freeze-row').addEventListener('click', () => {
+      try { freezeRow(); } catch (e) { showError(e.message); }
+    });
+    document.getElementById('btn-freeze-col').addEventListener('click', () => {
+      try { freezeCol(); } catch (e) { showError(e.message); }
+    });
+    document.getElementById('btn-freeze-clear').addEventListener('click', clearFreeze);
+    document.getElementById('btn-recalc').addEventListener('click', async () => {
+      try { await recalculate(); } catch (e) { showError(e.message); }
+    });
+    document.getElementById('btn-export').addEventListener('click', exportZip);
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    bind();
+    if (SERVER_ERROR) {
+      showError(SERVER_ERROR);
+      return;
+    }
+    try {
+      await loadWorkbook();
+      switchTab('furips1');
+    } catch (e) {
+      showError(e.message);
+    }
+  });
+
+  document.addEventListener('mouseup', () => {
+    isSelecting = false;
+    anchorCell = null;
+  });
+</script>
+</body>
+</html>
