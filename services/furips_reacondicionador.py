@@ -88,6 +88,27 @@ def _extraer_codigo_glosa(valor: object) -> str:
 	return match.group(1) if match else ""
 
 
+def _construir_mapa_radicacion(df1: pd.DataFrame, df2: pd.DataFrame) -> Dict[str, str]:
+	mapa: Dict[str, str] = {}
+	if not df1.empty and "Número Factura" in df1.columns:
+		col_radicacion_h1 = "Número Radicación" if "Número Radicación" in df1.columns else None
+		if col_radicacion_h1:
+			for _, row in df1.iterrows():
+				factura = str(row.get("Número Factura") or "").strip()
+				radicacion = str(row.get(col_radicacion_h1) or "").strip()
+				if factura and radicacion and factura not in mapa:
+					mapa[factura] = radicacion
+	if not df2.empty and "Número de Factura" in df2.columns:
+		col_radicacion_h2 = "Número de Radicación" if "Número de Radicación" in df2.columns else None
+		if col_radicacion_h2:
+			for _, row in df2.iterrows():
+				factura = str(row.get("Número de Factura") or "").strip()
+				radicacion = str(row.get(col_radicacion_h2) or "").strip()
+				if factura and radicacion and factura not in mapa:
+					mapa[factura] = radicacion
+	return mapa
+
+
 def _es_codigo_padre(fila: List[str]) -> bool:
 	tipo = str(get_campo(fila, f2.IDX_TIPO) or "").strip()
 	cantidad = _to_int(get_campo(fila, f2.IDX_CANTIDAD))
@@ -574,6 +595,7 @@ def reacondicionar_desde_excel(
 	df1, df2 = _cargar_excel_reconstruccion(ruta_excel)
 	filas_f1 = parsear_furips(ruta_furips1, f1.NUM_COLUMNAS) or []
 	_, furips2_df = _cargar_furips2_df(ruta_furips2)
+	radicacion_por_factura = _construir_mapa_radicacion(df1, df2)
 
 	log(f"[REACOND] Registros Hoja1: {len(df1)}")
 	log(f"[REACOND] Facturas Hoja2: {len(df2)}")
@@ -630,6 +652,8 @@ def reacondicionar_desde_excel(
 			"valor_reclamado": valor_reclamado,
 			"valor_aprobado": valor_aprobado,
 			"valor_glosado": valor_glosado,
+			"numero_radicacion": radicacion_por_factura.get(factura, ""),
+			"tiene_pago_parcial": 1 if valor_reclamado > valor_glosado else 0,
 			"clas": str(row.get("clas", "")),
 			"tipo_objetivo": tipo_objetivo_f1,
 			"valor_objetivo": valor_objetivo_f1,
@@ -673,6 +697,8 @@ def reacondicionar_desde_excel(
 		valor_objetivo = int(por_factura[factura].get("valor_objetivo", 0))
 		fila_out = list(fila)
 		fila_out[f1.IDX_FACTURA] = factura
+		fila_out[0] = str(por_factura[factura].get("numero_radicacion", "") or "")
+		fila_out[1] = str(int(por_factura[factura].get("tiene_pago_parcial", 0)))
 		fila_out[96] = str(max(0, valor_objetivo))
 		fila_out[97] = str(max(0, valor_objetivo))
 		nuevo_f1.append(fila_out)

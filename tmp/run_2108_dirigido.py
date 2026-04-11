@@ -22,37 +22,42 @@ PATRONES_DESC = [r"anotaci[oó]n", r"observaci[oó]n", r"texto.*glosa", r"descri
 PATRONES_DESC_SEC = [r"descripci[oó]n.*glosa", r"texto.*glosa"]
 
 FACTURAS_OBJETIVO = [
-    "FECR338322",
-    "FERR1530",
-    "FECR339426",
-    "FECR341618",
-    "FECR334455",
-    "FECR335320",
-    "FECR343144",
-    "FECR341570",
-    "FERR1178",
-    "FECR340700",
-    "FECR336418",
-    "FECR342511",
-    "FECR336687",
-    "FECR341308",
-    "FECR334892",
-    "FECR335867",
-    "FERR1514",
-    "FECR291433",
-    "FECR341656",
-    "FECR335846",
-    "FECR343117",
-    "FECR341628",
-    "FECR343298",
-    "FECR336369",
-    "FECR342598",
-    "FECR291024",
-    "FECR342136",
-    "FECR341595",
-    "FECR333809",
-    "FECR332320",
-    "FECR334253",
+    "FERR1501",
+    "FECR330989",
+    "FECR333925",
+    "FECR335298",
+    "FECR336553",
+    "FECR331458",
+    "FECR341624",
+    "FECR340906",
+    "FECR337460",
+    "FECR292789",
+    "FECR343198",
+    "FECR292014",
+    "FECR315896",
+    "FECR341762",
+    "FECR334442",
+    "FECR343044",
+    "FECR332267",
+    "FECR281196",
+    "FERR1430",
+    "FECR341315",
+    "FECR341544",
+    "FECR287966",
+    "FECR333708",
+    "FECR341619",
+    "FECR291767",
+    "COEX20534",
+    "COEX20867",
+    "FECR335165",
+    "FECR336448",
+    "FECR342263",
+    "FERR1347",
+    "FECR333878",
+    "COEX20408",
+    "COEX26432",
+    "FERR1337",
+    "FECR334087",
 ]
 
 
@@ -101,22 +106,17 @@ def main() -> int:
     df1 = df1.copy()
     df1["__codigo_glosa_filtrado__"] = codigos
     facturas_objetivo = {str(factura).strip() for factura in FACTURAS_OBJETIVO}
-    mask = (
-        (df1["__codigo_glosa_filtrado__"].astype(str).str.strip() == "2108")
-        & (df1[col_tipo_elemento].astype(str).str.strip().str.lower() == "procedimientos")
-        & (df1[col_factura].astype(str).str.strip().isin(facturas_objetivo))
-    )
     df1_reac = df1[df1[col_factura].astype(str).str.strip().isin(facturas_objetivo)].copy().drop(columns=["__codigo_glosa_filtrado__"])
-    df1_sel = df1[mask].copy().drop(columns=["__codigo_glosa_filtrado__"])
+    df1_sel = df1_reac.copy()
     df2_sel = df2[df2[col_factura_h2].astype(str).str.strip().isin(facturas_objetivo)].copy()
 
     if df1_reac.empty:
         raise RuntimeError("No se encontraron glosas para las facturas objetivo del reacondicionamiento.")
     if df1_sel.empty:
-        raise RuntimeError("No se encontraron glosas 2108 de procedimientos para las facturas objetivo.")
+        raise RuntimeError("No se encontraron glosas para las facturas objetivo de auditoría.")
 
     ruta_excel_reac = os.path.join(out_root, "excel_todas_las_glosas_facturas_dirigidas.xlsx")
-    ruta_excel_filtrado = os.path.join(out_root, "excel_2108_procedimientos_facturas_dirigidas.xlsx")
+    ruta_excel_filtrado = os.path.join(out_root, "excel_glosas_soportadas_facturas_dirigidas.xlsx")
     with pd.ExcelWriter(ruta_excel_reac, engine="openpyxl") as writer:
         df1_reac.to_excel(writer, sheet_name="Hoja1", index=False)
         df2_sel.to_excel(writer, sheet_name="Hoja2", index=False)

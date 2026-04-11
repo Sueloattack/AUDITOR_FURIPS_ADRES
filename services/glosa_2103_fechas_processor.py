@@ -35,6 +35,7 @@ MONTHS = {
 SUPPORT_KEYWORDS = [
     r"SOPORTES?",
     r"FISIC[OA]",
+    r"FOLIO",
     r"\bHC\b",
     r"HISTORIA CLINICA",
     r"SE EVIDENCIA",
@@ -146,11 +147,11 @@ class Glosa2103FechasProcessor:
 
         if has_ing and has_egr:
             return {
-                "estado": "REQUIERE_REVISION",
+                "estado": "NO_SUBSANABLE_AUTOMATICO",
                 "campo_objetivo": "ambos",
                 "fecha_actual_detectada": None,
                 "fecha_nueva": None,
-                "motivo": "La glosa menciona ingreso y egreso a la vez; con solo la anotacion no es suficientemente seguro corregir ambos campos.",
+                "motivo": "La glosa menciona ingreso y egreso a la vez; con solo la anotacion no es suficientemente seguro corregir automaticamente ambos campos.",
                 "confianza": "baja",
             }
 
@@ -203,6 +204,16 @@ class Glosa2103FechasProcessor:
                     "motivo": "La anotacion trae una fecha soporte explicita asociada al campo objetivo.",
                     "confianza": "media",
                 }
+
+        if any(re.search(pattern, text) for pattern in SUPPORT_KEYWORDS):
+            return {
+                "estado": "NO_SUBSANABLE_AUTOMATICO",
+                "campo_objetivo": field,
+                "fecha_actual_detectada": explicit_magnetic,
+                "fecha_nueva": None,
+                "motivo": "La glosa remite a soporte o folio, pero no transcribe una fecha explicita suficientemente clara para corregir automaticamente.",
+                "confianza": "media",
+            }
 
         return {
             "estado": "REQUIERE_REVISION",

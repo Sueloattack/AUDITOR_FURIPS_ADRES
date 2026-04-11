@@ -71,6 +71,12 @@ class Resultado2108:
     requiere_revision_manual: bool = False
 
 
+@dataclass
+class ResultadoFactura2108:
+    todas_filas_f2: list[list[str]]
+    resultados_glosa: list[dict] = field(default_factory=list)
+
+
 class Glosa2108Processor:
     def __init__(self, log_fn: Optional[Callable[[str, str], None]] = None):
         self.log_fn = log_fn
@@ -116,6 +122,78 @@ class Glosa2108Processor:
             codigo_reemplazar=decision.codigo_reemplazar_final,
             reglas_aplicadas=decision.reglas_aplicadas,
             requiere_revision_manual=decision.requiere_revision_manual,
+        )
+
+    def procesar_factura_procedimientos(
+        self,
+        glosas_factura,
+        texto_enriquecido: str,
+        texto_fisico: str,
+        todas_filas_f2_original: list[list[str]],
+        todas_filas_f2_actual: list[list[str]],
+        año: str,
+    ) -> ResultadoFactura2108:
+        work_rows = [list(fila) for fila in todas_filas_f2_actual]
+        resultados: list[dict] = []
+        cache_por_bloque: dict[tuple[str, str, str, str], dict] = {}
+
+        for glosa in sorted(glosas_factura, key=lambda item: (item.fila_excel, str(item.datos_extra.get("consecutivo_item") or ""))):
+            dedupe_key = (
+                str(glosa.datos_extra.get("consecutivo_item") or ""),
+                str(glosa.datos_extra.get("codigo_elemento") or "").strip(),
+                str(glosa.datos_extra.get("valor_glosado") or 0),
+                str(glosa.datos_extra.get("valor_aprobado") or 0),
+            )
+            if dedupe_key in cache_por_bloque:
+                previo = dict(cache_por_bloque[dedupe_key])
+                previo["glosa"] = glosa
+                previo["fila_excel"] = glosa.fila_excel
+                previo["repetida"] = True
+                resultados.append(previo)
+                continue
+
+            texto_glosa = (
+                f"TEXTO GLOSA 2108 PROCEDIMIENTO DE LA FACTURA {glosa.factura}:\n"
+                f"- FILA {glosa.fila_excel}\n"
+                f"- CODIGO ELEMENTO: {glosa.datos_extra.get('codigo_elemento', '')}\n"
+                f"- DESCRIPCION ELEMENTO: {glosa.datos_extra.get('descripcion_elemento', '')}\n"
+                f"- CONSECUTIVO ITEM: {glosa.datos_extra.get('consecutivo_item')}\n"
+                f"- VALOR GLOSADO: {glosa.datos_extra.get('valor_glosado', 0)}\n"
+                f"- VALOR RECLAMADO: {glosa.datos_extra.get('valor_reclamado', 0)}\n"
+                f"- TEXTO GLOSA: {glosa.descripcion}\n\n"
+            )
+            contexto_glosa = f"{texto_glosa}{texto_enriquecido}"
+
+            resultado = self.procesar(
+                glosa=glosa,
+                texto_enriquecido=contexto_glosa,
+                todas_filas_f2_original=todas_filas_f2_original,
+                todas_filas_f2_actual=work_rows,
+                año=año,
+            )
+            work_rows = resultado.todas_filas_f2
+
+            detalle = resultado.justificacion
+            if resultado.reglas_aplicadas:
+                detalle = f"{detalle} | Reglas: {', '.join(resultado.reglas_aplicadas)}"
+
+            payload = {
+                "glosa": glosa,
+                "fila_excel": glosa.fila_excel,
+                "factura": glosa.factura,
+                "codigo_glosa": glosa.codigo_glosa,
+                "codigo_padre": resultado.codigo_soat,
+                "codigo_honorario": resultado.codigo_honorario,
+                "estado": resultado.estado_detallado,
+                "detalle": detalle,
+                "repetida": False,
+            }
+            cache_por_bloque[dedupe_key] = dict(payload)
+            resultados.append(payload)
+
+        return ResultadoFactura2108(
+            todas_filas_f2=work_rows,
+            resultados_glosa=resultados,
         )
 
     def extraer(self, glosa, texto_enriquecido: str) -> dict:
@@ -164,6 +242,15 @@ class Glosa2108Processor:
             decision.codigo_soat_final = ""
             decision.reglas_aplicadas.append("CORREGIR_INVERSION_PADRE_HONORARIO")
 
+        if codigo_excel and self._codigo_padre_valido(codigo_excel):
+            if decision.codigo_soat_final != codigo_excel:
+                decision.reglas_aplicadas.append("PRIORIZAR_CODIGO_EXCEL_GLOSA")
+            decision.codigo_soat_final = codigo_excel
+            decision.fuente_padre = "excel"
+            decision.evidencia_padre = f"Código del Excel de la glosa: {codigo_excel}"
+            if not decision.codigo_reemplazar_final:
+                decision.codigo_reemplazar_final = codigo_excel
+
         if codigo_excel and codigo_excel in codigos_factura and not re.fullmatch(r"39\d{3}", codigo_excel):
             if not decision.codigo_soat_final or decision.codigo_soat_final not in codigos_factura:
                 decision.codigo_soat_final = codigo_excel
@@ -192,7 +279,7 @@ class Glosa2108Processor:
             datos_honorario = obtener_datos_honorario(decision.codigo_soat_final) or {}
             decision.datos_honorario = dict(datos_honorario)
             decision.grupo_quirurgico = str(datos_honorario.get("grupo_quirurgico") or "").strip()
-            honorario_bd = str(datos_honorario.get("codigo_honorario") or "").strip()
+            honorario_bd = str(datos_honorario.get("codigo_honorario") or datos_honorario.get("codigo_cirujano") or "").strip()
 
             if honorario_bd and not decision.codigo_honorario_final:
                 decision.codigo_honorario_final = honorario_bd
@@ -200,11 +287,13 @@ class Glosa2108Processor:
                 decision.evidencia_honorario = f"Honorario normativo BD para SOAT {decision.codigo_soat_final}"
                 decision.reglas_aplicadas.append("USAR_HONORARIO_NORMATIVO_BD")
             elif honorario_bd and decision.codigo_honorario_final and decision.codigo_honorario_final != honorario_bd:
-                if decision.codigo_honorario_final in codigos_factura:
+                if decision.codigo_honorario_final in codigos_factura and self._codigo_es_cirujano_valido(decision.codigo_honorario_final, decision):
                     decision.reglas_aplicadas.append("PRIORIZAR_FISICO_SOBRE_MAGNETICO")
                 else:
                     decision.codigo_honorario_final = honorario_bd
                     decision.fuente_honorario = "bd"
+                    decision.evidencia_honorario = f"Honorario cirujano normativo BD para SOAT {decision.codigo_soat_final}"
+                    decision.reglas_aplicadas.append("DESCARTAR_HONORARIO_NO_CIRUJANO")
                     decision.reglas_aplicadas.append("USAR_HONORARIO_NORMATIVO_BD")
 
             tarifa = obtener_tarifa(decision.codigo_honorario_final or honorario_bd, año) if (decision.codigo_honorario_final or honorario_bd) else None
@@ -332,6 +421,13 @@ class Glosa2108Processor:
                 recovered_lines.append(list(fila))
                 recovered_signatures.add(signature)
 
+        current_indexes = self._resolver_current_indexes_bloque(
+            decision,
+            lineas_actual,
+            bloque_actual,
+            recovered_lines,
+        )
+
         synthetic_needed = not any(
             get_campo(fila, f2.IDX_CODIGO).strip() == decision.codigo_honorario_final and self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) > 0
             for fila in recovered_lines
@@ -351,8 +447,8 @@ class Glosa2108Processor:
             parent_code=decision.codigo_soat_final,
             honorario_code=decision.codigo_honorario_final,
             grupo=decision.grupo_quirurgico,
-            original_indexes=[idx for idx, _ in selected_original],
-            current_indexes=[idx for idx, _ in selected_current],
+            original_indexes=[idx for idx, _ in bloque_original],
+            current_indexes=sorted(current_indexes),
             recovered_lines=recovered_lines,
             synthetic_needed=synthetic_needed,
             score_debug=score_debug,
@@ -394,7 +490,7 @@ class Glosa2108Processor:
             log_fn=lambda msg: self.log(msg),
         )
 
-        if not self._bloque_unico_y_cerrado(nuevas_lineas, decision):
+        if not self._bloques_cerrados_y_validos(nuevas_lineas, decision):
             decision.requiere_revision_manual = True
             decision.reglas_aplicadas.append("BLOQUE_NO_CERRADO")
             return [], todas_filas_f2_actual
@@ -421,7 +517,7 @@ class Glosa2108Processor:
         factura_lines = [fila for fila in nuevas_filas if get_campo(fila, f2.IDX_FACTURA) == glosa.factura]
         parent_count_nuevo = self._contar_padres_en_bloque(nuevas_lineas, decision.codigo_soat_final)
         honorario_count_nuevo = self._contar_honorarios_en_bloque(nuevas_lineas, decision.codigo_honorario_final)
-        bloque_cerrado = self._bloque_unico_y_cerrado(nuevas_lineas, decision)
+        bloque_cerrado = self._bloques_cerrados_y_validos(nuevas_lineas, decision)
         parent_exists = any(
             get_campo(fila, f2.IDX_CODIGO).strip() == decision.codigo_soat_final
             and get_campo(fila, f2.IDX_TIPO).strip() == "2"
@@ -431,12 +527,13 @@ class Glosa2108Processor:
         )
         honorario_exists = any(
             get_campo(fila, f2.IDX_CODIGO).strip() == decision.codigo_honorario_final
-            and "HONORARIOS CIRUJANO" in get_campo(fila, f2.IDX_DESCRIPCION).upper()
+            and self._honorario_corresponde_al_objetivo(fila, decision)
             for fila in factura_lines
         )
         block_contiguous = self._is_block_contiguous(glosa.factura, nuevas_lineas, factura_lines)
         parent_valid = not re.fullmatch(r"39\d{3}", decision.codigo_soat_final or "")
-        cardinalidad_ok = parent_count_nuevo == 1 and honorario_count_nuevo == 1
+        cardinalidad_ok = parent_count_nuevo >= 1 and parent_count_nuevo == honorario_count_nuevo
+        target_match = self._hay_match_objetivo_glosa(nuevas_lineas, glosa, decision)
         old_code_survives = False
         if decision.codigo_reemplazar_final and decision.codigo_reemplazar_final not in {decision.codigo_soat_final, decision.codigo_honorario_final}:
             old_code_survives = any(
@@ -446,6 +543,7 @@ class Glosa2108Processor:
 
         economia_ok = self._validar_economia(nuevas_lineas, decision)
         hay_duplicidad = self._hay_duplicidad_logica(nuevas_lineas, decision)
+        componentes_huerfanos = self._componentes_huerfanos_mismo_grupo(decision, nuevas_lineas, factura_lines)
         evidencia_fuerte = self._evidencia_total_fuerte(decision, bloque, glosa, factura_lines, nuevas_lineas)
 
         justificaciones = []
@@ -458,9 +556,13 @@ class Glosa2108Processor:
         if economia_ok:
             justificaciones.append("economía del bloque coherente")
         if cardinalidad_ok:
-            justificaciones.append("cardinalidad 1 padre / 1 honorario validada")
+            justificaciones.append(f"cardinalidad {parent_count_nuevo} padre(s) / {honorario_count_nuevo} honorario(s) validada")
         if bloque_cerrado:
             justificaciones.append("bloque cerrado padre->cirujano")
+        if target_match:
+            justificaciones.append("subsanación alineada al valor objetivo de la glosa")
+        if componentes_huerfanos:
+            justificaciones.append("quedaron componentes del mismo grupo fuera del bloque: " + ", ".join(componentes_huerfanos))
 
         if not parent_valid:
             justificaciones.append("el padre identificado no es válido para reconstrucción automática")
@@ -479,11 +581,18 @@ class Glosa2108Processor:
         estado_detallado = "NO_SUBSANADO"
         validacion_fuerte = (
             parent_exists and honorario_exists and block_contiguous and cardinalidad_ok
-            and bloque_cerrado and not old_code_survives and economia_ok and not hay_duplicidad
+            and bloque_cerrado and target_match and not old_code_survives and economia_ok
+            and not hay_duplicidad and not componentes_huerfanos
         )
         if validacion_fuerte:
             if bloque.synthetic_needed or decision.requiere_linea_sintetica:
-                estado_detallado = "SUBSANADO_FIRME" if evidencia_fuerte else "SUBSANADO_DEBIL"
+                if evidencia_fuerte:
+                    estado_detallado = "SUBSANADO_FIRME"
+                elif "USAR_HONORARIO_NORMATIVO_BD" in decision.reglas_aplicadas:
+                    estado_detallado = "NO_SUBSANABLE_AUTOMATICO"
+                    justificaciones.append("el cirujano solo pudo inferirse por BD y línea sintética sin evidencia fuerte")
+                else:
+                    estado_detallado = "SUBSANADO_DEBIL"
             elif decision.requiere_revision_manual and not evidencia_fuerte:
                 estado_detallado = "REQUIERE_REVISION"
             elif decision.confianza_final == "baja" and not evidencia_fuerte:
@@ -520,6 +629,52 @@ class Glosa2108Processor:
             "estado_detallado": estado_detallado,
             "justificacion": "; ".join(justificaciones),
         }
+
+    def _componentes_huerfanos_mismo_grupo(
+        self,
+        decision: Decision2108,
+        nuevas_lineas: list[list[str]],
+        factura_lines: list[list[str]],
+    ) -> list[str]:
+        if not decision.grupo_quirurgico or not nuevas_lineas or not factura_lines:
+            return []
+
+        firmas_bloque = {self._line_signature(fila) for fila in nuevas_lineas}
+        group_codes = obtener_codigos_grupo(decision.grupo_quirurgico)
+        hallados: list[str] = []
+        valor_cirujano = max(
+            [
+                self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL))
+                for fila in nuevas_lineas
+                if get_campo(fila, f2.IDX_CODIGO).strip() == decision.codigo_honorario_final
+                and "HONORARIOS CIRUJANO" in get_campo(fila, f2.IDX_DESCRIPCION).upper()
+            ] or [0]
+        )
+        umbral_significativo = max(1000, int(valor_cirujano * 0.03))
+
+        for fila in factura_lines:
+            if self._line_signature(fila) in firmas_bloque:
+                continue
+            if self._es_linea_ya_reconstruida_para_padre(fila, decision):
+                continue
+            if self._es_linea_de_otro_bloque(fila, decision):
+                continue
+            if self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) <= 0:
+                continue
+
+            rol = self._inferir_rol_linea(fila, decision)
+            if rol not in {"ane", "ayu", "sal", "mat"}:
+                continue
+            if self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) < umbral_significativo:
+                continue
+            if not self._linea_apunta_al_grupo(fila, decision, group_codes):
+                continue
+
+            codigo = get_campo(fila, f2.IDX_CODIGO).strip()
+            descripcion = get_campo(fila, f2.IDX_DESCRIPCION).strip()
+            hallados.append(codigo or descripcion or rol)
+
+        return hallados
 
     def _filas_factura_indexadas(self, filas: list[list[str]], factura: str) -> list[tuple[int, list[str]]]:
         factura_norm = str(factura).strip()
@@ -597,17 +752,23 @@ class Glosa2108Processor:
         base = especialistas_compatibles or especialistas or candidatas
         primaria = max(base, key=lambda item: self._score_candidato_principal(glosa, decision, item[1]))
         idx_primario = primaria[0]
+        pct_primario = self._detectar_porcentaje_rol(primaria[1], "esp", decision)
 
         seleccion = []
         mejor_especialista_idx = primaria[0]
+        mejores_hijos: dict[str, tuple[int, list[str]]] = {}
+        group_codes = obtener_codigos_grupo(decision.grupo_quirurgico) if decision.grupo_quirurgico else set()
         for idx, fila in candidatas:
-            if abs(idx - idx_primario) > 8:
+            mismo_grupo = self._linea_apunta_al_grupo(fila, decision, group_codes)
+            if abs(idx - idx_primario) > 8 and not mismo_grupo:
                 continue
             if self._es_linea_de_otro_bloque(fila, decision):
                 continue
+            if self._es_candidato_especialista(fila, decision) and idx != mejor_especialista_idx:
+                continue
             codigo = get_campo(fila, f2.IDX_CODIGO).strip()
             rol = self._inferir_rol_linea(fila, decision)
-            if rol == "parent" and get_campo(fila, f2.IDX_CODIGO).strip() != decision.codigo_soat_final:
+            if rol == "parent":
                 continue
             if rol == "misc" and codigo not in {
                 decision.codigo_soat_final,
@@ -620,13 +781,78 @@ class Glosa2108Processor:
                 continue
             if rol == "esp" and especialistas_compatibles and not self._codigo_es_compatible_con_objetivo(glosa, decision, fila):
                 continue
+            if rol in {"ane", "ayu", "sal", "mat"}:
+                if pct_primario is not None:
+                    pct_hijo = self._detectar_porcentaje_rol(fila, rol, decision)
+                    if pct_hijo != pct_primario and not self._componente_asignable_por_grupo(
+                        fila,
+                        decision,
+                        candidatas,
+                        group_codes,
+                    ):
+                        continue
+                previo = mejores_hijos.get(rol)
+                if previo is None or abs(idx - idx_primario) < abs(previo[0] - idx_primario):
+                    mejores_hijos[rol] = (idx, fila)
+                continue
             seleccion.append((idx, fila))
+
+        seleccion.extend(mejores_hijos.values())
 
         if primaria not in seleccion:
             seleccion.insert(0, primaria)
 
         seleccion.sort(key=lambda item: item[0])
         return seleccion
+
+    def _linea_apunta_al_grupo(
+        self,
+        fila: list[str],
+        decision: Decision2108,
+        group_codes: Optional[set[str]] = None,
+    ) -> bool:
+        if not decision.grupo_quirurgico:
+            return False
+        codigo = get_campo(fila, f2.IDX_CODIGO).strip()
+        descripcion = get_campo(fila, f2.IDX_DESCRIPCION).upper().strip()
+        grupo_objetivo = str(decision.grupo_quirurgico).strip().zfill(2)
+        grupos_desc = self._grupos_en_descripcion(descripcion)
+        if grupos_desc and grupo_objetivo in grupos_desc:
+            return True
+        group_codes = group_codes if group_codes is not None else obtener_codigos_grupo(decision.grupo_quirurgico)
+        return codigo in group_codes
+
+    def _componente_asignable_por_grupo(
+        self,
+        fila: list[str],
+        decision: Decision2108,
+        candidatas: list[tuple[int, list[str]]],
+        group_codes: Optional[set[str]] = None,
+    ) -> bool:
+        if not self._linea_apunta_al_grupo(fila, decision, group_codes):
+            return False
+
+        grupos_referencia = self._grupos_en_descripcion(get_campo(fila, f2.IDX_DESCRIPCION))
+        if not grupos_referencia:
+            grupos_referencia = {str(decision.grupo_quirurgico).strip().zfill(2)} if decision.grupo_quirurgico else set()
+        if not grupos_referencia:
+            return False
+
+        codigos_compatibles: set[str] = set()
+        for grupo in grupos_referencia:
+            codigos_compatibles.update(obtener_codigos_grupo(grupo))
+
+        candidatos_procedimiento: set[str] = set()
+        for _, candidata in candidatas:
+            codigo = get_campo(candidata, f2.IDX_CODIGO).strip()
+            if not codigo or codigo in COMPONENT_PARENT_CODES or re.fullmatch(r"39\d{3}", codigo):
+                continue
+            if self._safe_int(get_campo(candidata, f2.IDX_VLR_TOTAL)) <= 0:
+                continue
+            if codigo in codigos_compatibles:
+                candidatos_procedimiento.add(codigo)
+
+        return len(candidatos_procedimiento) == 1
 
     def _complementar_desde_original(
         self,
@@ -692,6 +918,28 @@ class Glosa2108Processor:
         if decision.codigo_soat_final and decision.codigo_soat_final in descripcion:
             score += 8
         return score
+
+    def _detectar_porcentaje_rol(self, fila: list[str], rol: str, decision: Decision2108) -> Optional[int]:
+        if not decision.datos_tarifa:
+            return None
+        prefijo = {
+            "esp": "especialista",
+            "ane": "anestesiologia",
+            "ayu": "ayudantia",
+            "sal": "derechos_sala",
+            "mat": "materiales",
+        }.get(rol)
+        if not prefijo:
+            return None
+        try:
+            porcentaje, _ = detectar_porcentaje(
+                self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)),
+                decision.datos_tarifa,
+                prefijo=prefijo,
+            )
+        except Exception:
+            return None
+        return porcentaje if porcentaje in {50, 75, 100} else None
 
     def _es_candidato_especialista(self, fila: list[str], decision: Decision2108) -> bool:
         codigo = get_campo(fila, f2.IDX_CODIGO).strip()
@@ -807,6 +1055,32 @@ class Glosa2108Processor:
     def _codigos_en_descripcion(self, descripcion: str) -> set[str]:
         return set(re.findall(r"\b\d{4,5}\b", str(descripcion or "").upper()))
 
+    def _grupos_en_descripcion(self, descripcion: str) -> set[str]:
+        descripcion_norm = str(descripcion or "").upper()
+        if "GRUPO" not in descripcion_norm:
+            return set()
+        return {
+            match.zfill(2)
+            for match in re.findall(r"\b(\d{1,2})\b", descripcion_norm)
+        }
+
+    def _es_linea_ya_reconstruida_para_padre(self, fila: list[str], decision: Decision2108) -> bool:
+        descripcion = get_campo(fila, f2.IDX_DESCRIPCION).upper().strip()
+        codigo = get_campo(fila, f2.IDX_CODIGO).strip()
+        padre = str(decision.codigo_soat_final or "").strip()
+        if not descripcion or not padre:
+            return False
+        if not descripcion.startswith(f"{padre} "):
+            return False
+        if codigo == decision.codigo_honorario_final and "HONORARIOS CIRUJANO" in descripcion:
+            return True
+        return any(token in descripcion for token in [
+            "HONORARIOS ANESTESIA",
+            "HONORARIOS AYUDANTIA",
+            "DERECHOS DE SALA",
+            "MATERIALES",
+        ])
+
     def _descripcion_honorario_compatible(self, descripcion: str, decision: Decision2108) -> bool:
         descripcion_norm = str(descripcion or "").upper().strip()
         if "HONORARIOS CIRUJANO" not in descripcion_norm:
@@ -820,10 +1094,26 @@ class Glosa2108Processor:
     def _honorario_corresponde_al_objetivo_desde_texto(self, codigo: str, descripcion: str, decision: Decision2108) -> bool:
         if str(codigo or "").strip() != str(decision.codigo_honorario_final or "").strip():
             return False
+        if not self._codigo_es_cirujano_valido(codigo, decision):
+            return False
         descripcion_norm = str(descripcion or "").upper().strip()
         if not descripcion_norm:
             return True
         return self._descripcion_honorario_compatible(descripcion_norm, decision)
+
+    def _codigo_es_cirujano_valido(self, codigo: str, decision: Decision2108) -> bool:
+        codigo_norm = str(codigo or "").strip()
+        if not re.fullmatch(r"39\d{3}", codigo_norm):
+            return False
+        codigo_bd = str(
+            (decision.datos_honorario or {}).get("codigo_honorario")
+            or (decision.datos_honorario or {}).get("codigo_cirujano")
+            or ""
+        ).strip()
+        if codigo_bd and codigo_norm == codigo_bd:
+            return True
+        renombre = buscar_renombre(codigo_norm)
+        return bool(renombre and str(renombre.get("tipo") or "").strip() == "esp")
 
     def _honorario_corresponde_al_objetivo(self, fila: list[str], decision: Decision2108) -> bool:
         return self._honorario_corresponde_al_objetivo_desde_texto(
@@ -847,6 +1137,72 @@ class Glosa2108Processor:
         honor_anchor = not decision.codigo_honorario_final or decision.codigo_honorario_final in codigos_original or decision.codigo_honorario_final in codigos_actual
         return (parent_source in STRONG_SOURCES or parent_anchor) and (honor_source in STRONG_SOURCES or honor_anchor)
 
+    def _resolver_current_indexes_bloque(
+        self,
+        decision: Decision2108,
+        lineas_actual: list[tuple[int, list[str]]],
+        bloque_actual: list[tuple[int, list[str]]],
+        recovered_lines: list[list[str]],
+    ) -> set[int]:
+        current_indexes = {idx for idx, _ in bloque_actual}
+        if not recovered_lines:
+            return current_indexes
+
+        anchor_idx = bloque_actual[0][0] if bloque_actual else None
+        roles_cubiertos = {
+            self._inferir_rol_linea(fila, decision)
+            for _, fila in bloque_actual
+        }
+
+        for fila in recovered_lines:
+            rol = self._inferir_rol_linea(fila, decision)
+            if rol not in {"ane", "ayu", "sal", "mat"} or rol in roles_cubiertos:
+                continue
+            idx_match = self._buscar_indice_actual_para_complemento(
+                lineas_actual,
+                decision,
+                fila,
+                current_indexes,
+                anchor_idx,
+            )
+            if idx_match is not None:
+                current_indexes.add(idx_match)
+                roles_cubiertos.add(rol)
+
+        return current_indexes
+
+    def _buscar_indice_actual_para_complemento(
+        self,
+        lineas_actual: list[tuple[int, list[str]]],
+        decision: Decision2108,
+        fila_objetivo: list[str],
+        usados: set[int],
+        anchor_idx: Optional[int],
+    ) -> Optional[int]:
+        rol_objetivo = self._inferir_rol_linea(fila_objetivo, decision)
+        valor_objetivo = self._safe_int(get_campo(fila_objetivo, f2.IDX_VLR_TOTAL))
+        codigo_objetivo = get_campo(fila_objetivo, f2.IDX_CODIGO).strip()
+        mejor: Optional[tuple[tuple[int, int], int]] = None
+
+        for idx, fila in lineas_actual:
+            if idx in usados:
+                continue
+            if self._es_linea_ya_reconstruida_para_padre(fila, decision):
+                continue
+            if self._inferir_rol_linea(fila, decision) != rol_objetivo:
+                continue
+            if self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) != valor_objetivo:
+                continue
+
+            clave = (
+                abs(idx - anchor_idx) if anchor_idx is not None else 0,
+                0 if get_campo(fila, f2.IDX_CODIGO).strip() == codigo_objetivo else 1,
+            )
+            if mejor is None or clave < mejor[0]:
+                mejor = (clave, idx)
+
+        return mejor[1] if mejor else None
+
     def _tiene_ancla_fuerte(
         self,
         decision: Decision2108,
@@ -855,6 +1211,8 @@ class Glosa2108Processor:
         lineas_actual: list[tuple[int, list[str]]],
     ) -> bool:
         codigo_excel = str(glosa.datos_extra.get("codigo_elemento") or "").strip()
+        if codigo_excel and codigo_excel == str(decision.codigo_soat_final or "").strip() and self._codigo_padre_valido(codigo_excel):
+            return True
         return self._tiene_evidencia_fuerte(decision, codigo_excel, lineas_original, lineas_actual)
 
     def _buscar_padres_compatibles(
@@ -905,8 +1263,10 @@ class Glosa2108Processor:
             codigos_desc.discard(decision.codigo_soat_final)
             if codigos_desc:
                 return True
-        if decision.grupo_quirurgico and "GRUPO" in descripcion and f"GRUPO {decision.grupo_quirurgico}" not in descripcion:
-            return True
+        if decision.grupo_quirurgico and "GRUPO" in descripcion:
+            grupos_desc = self._grupos_en_descripcion(descripcion)
+            if grupos_desc and str(decision.grupo_quirurgico).strip().zfill(2) not in grupos_desc:
+                return True
         return False
 
     def _contar_padres_en_bloque(self, lineas: list[list[str]], codigo_soat: str) -> int:
@@ -945,22 +1305,81 @@ class Glosa2108Processor:
             and "HONORARIOS CIRUJANO" in get_campo(segunda, f2.IDX_DESCRIPCION).upper()
         )
 
+    def _bloques_cerrados_y_validos(self, nuevas_lineas: list[list[str]], decision: Decision2108) -> bool:
+        if not nuevas_lineas:
+            return False
+        idx = 0
+        bloques = 0
+        while idx < len(nuevas_lineas):
+            fila = nuevas_lineas[idx]
+            es_padre = (
+                get_campo(fila, f2.IDX_CODIGO).strip() == decision.codigo_soat_final
+                and get_campo(fila, f2.IDX_TIPO).strip() == "2"
+                and self._safe_int(get_campo(fila, f2.IDX_CANTIDAD)) == 0
+                and self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) == 0
+            )
+            if not es_padre:
+                return False
+            if idx + 1 >= len(nuevas_lineas):
+                return False
+            siguiente = nuevas_lineas[idx + 1]
+            es_cirujano = (
+                get_campo(siguiente, f2.IDX_CODIGO).strip() == decision.codigo_honorario_final
+                and "HONORARIOS CIRUJANO" in get_campo(siguiente, f2.IDX_DESCRIPCION).upper()
+            )
+            if not es_cirujano:
+                return False
+            bloques += 1
+            idx += 2
+            while idx < len(nuevas_lineas):
+                fila_siguiente = nuevas_lineas[idx]
+                if (
+                    get_campo(fila_siguiente, f2.IDX_CODIGO).strip() == decision.codigo_soat_final
+                    and get_campo(fila_siguiente, f2.IDX_TIPO).strip() == "2"
+                    and self._safe_int(get_campo(fila_siguiente, f2.IDX_CANTIDAD)) == 0
+                    and self._safe_int(get_campo(fila_siguiente, f2.IDX_VLR_TOTAL)) == 0
+                ):
+                    break
+                idx += 1
+        return bloques >= 1
+
     def _hay_duplicidad_logica(self, nuevas_lineas: list[list[str]], decision: Decision2108) -> bool:
         if not nuevas_lineas:
             return False
-        padres_cero = [
-            get_campo(fila, f2.IDX_CODIGO).strip()
-            for fila in nuevas_lineas
-            if get_campo(fila, f2.IDX_TIPO).strip() == "2"
-            and self._safe_int(get_campo(fila, f2.IDX_CANTIDAD)) == 0
-            and self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) == 0
-        ]
-        honorarios = [
-            get_campo(fila, f2.IDX_CODIGO).strip()
-            for fila in nuevas_lineas
-            if "HONORARIOS CIRUJANO" in get_campo(fila, f2.IDX_DESCRIPCION).upper()
-        ]
-        return len(padres_cero) != len(set(padres_cero)) or len(honorarios) != len(set(honorarios))
+        firmas = []
+        idx = 0
+        while idx < len(nuevas_lineas) - 1:
+            fila = nuevas_lineas[idx]
+            siguiente = nuevas_lineas[idx + 1]
+            es_padre = (
+                get_campo(fila, f2.IDX_TIPO).strip() == "2"
+                and self._safe_int(get_campo(fila, f2.IDX_CANTIDAD)) == 0
+                and self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL)) == 0
+            )
+            es_cirujano = "HONORARIOS CIRUJANO" in get_campo(siguiente, f2.IDX_DESCRIPCION).upper()
+            if es_padre and es_cirujano:
+                firmas.append((
+                    get_campo(fila, f2.IDX_CODIGO).strip(),
+                    get_campo(siguiente, f2.IDX_CODIGO).strip(),
+                    self._safe_int(get_campo(siguiente, f2.IDX_VLR_TOTAL)),
+                ))
+            idx += 1
+        return len(firmas) != len(set(firmas))
+
+    def _hay_match_objetivo_glosa(self, nuevas_lineas: list[list[str]], glosa, decision: Decision2108) -> bool:
+        valor_objetivo = self._safe_int(glosa.datos_extra.get("valor_glosado")) or self._safe_int(glosa.datos_extra.get("valor_reclamado"))
+        if valor_objetivo <= 0:
+            return True
+        tolerancia = max(1, int(valor_objetivo * 0.08))
+        for fila in nuevas_lineas:
+            if get_campo(fila, f2.IDX_CODIGO).strip() != decision.codigo_honorario_final:
+                continue
+            if "HONORARIOS CIRUJANO" not in get_campo(fila, f2.IDX_DESCRIPCION).upper():
+                continue
+            valor = self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL))
+            if abs(valor - valor_objetivo) <= tolerancia:
+                return True
+        return False
 
     def _evidencia_total_fuerte(
         self,

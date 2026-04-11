@@ -39,6 +39,9 @@ EXTERNAL_SUPPORT_PATTERNS = [
     r"ETIQUETA DEL IMPLANTE",
     r"REMISION",
     r"RESULTADO DE PATOLOGIA",
+    r"MEDIDAS EXACTAS",
+    r"DIFERENTES MEDIDAS",
+    r"MAS DE 1 PRESENTACION",
 ]
 
 TYPE_SERVICE_PATTERNS = [
@@ -63,6 +66,7 @@ TYPE5_PATTERNS = [
 ]
 TYPE7_TRUE_PATTERNS = [
     r"OSTEOSINTESIS",
+    r"HTA NANO",
     r"\bTORNILLO\b",
     r"\bPLACA\b",
     r"\bCLAVO\b",
@@ -89,7 +93,9 @@ TYPE6_PATTERNS = [
     r"\bBRACE\b",
     r"MULETA",
     r"BASTON",
+    r"CORSET",
     r"MEDIA HOMBRE",
+    r"MEDIA CALCETIN",
     r"MUNEQUERA",
     r"ORTESIS",
     r"FERULA",
@@ -107,6 +113,7 @@ TYPE6_PATTERNS = [
     r"LLAVE DE TRES VIAS",
     r"CONECTOR CLAVE",
     r"CANULA",
+    r"SONDA NASOGASTRICA",
     r"CYSTOFLO",
     r"CUELLO RIGIDO",
     r"FILADELFIA",
@@ -116,6 +123,10 @@ TYPE6_PATTERNS = [
     r"SONDA DE SUCCION",
     r"PELICULA TRANSPARENTE",
     r"AGUJA HIPODERMICA",
+    r"AGUJA ESPINAL",
+    r"GUIA DE ENTUBACION",
+    r"ZAPATO PARA YESO",
+    r"PLEUROVAC",
     r"EQUIPO BOMBA",
     r"EXTENSION DE ANESTESIA",
     r"TUBO TRAMPA",
@@ -127,6 +138,7 @@ TYPE6_PATTERNS = [
     r"KIT DE HERRAMIENTAS",
     r"CABESTRILLO",
     r"CAMINADOR",
+    r"SILLA DE RUEDAS",
     r"SISTEMA DE FIJAC",
     r"MENISCAL",
     r"SISTEMA DE GESTION DE FLUIDOS",
@@ -260,18 +272,6 @@ class GlosaTipoServicioProcessor:
         )
 
     def _resolve_glosa_2110(self, glosa: Glosa, filas_f2: List[List[str]]) -> DecisionTipoServicio:
-        idx, match_rules = self._match_candidate_line(glosa, filas_f2)
-        if idx is None:
-            return DecisionTipoServicio(
-                estado="REQUIERE_REVISION",
-                accion="SIN_MATCH_UNICO",
-                nuevo_tipo=None,
-                matched_index=None,
-                motivo="No se pudo identificar una unica linea a corregir en FURIPS.",
-                confianza="baja",
-                reglas=match_rules,
-            )
-
         target_type, type_rules, confidence = self._infer_target_service_type(
             str(glosa.datos_extra.get("descripcion_elemento", "") or ""),
             str(glosa.datos_extra.get("tipo_elemento", "") or ""),
@@ -282,8 +282,20 @@ class GlosaTipoServicioProcessor:
                 estado="REQUIERE_REVISION",
                 accion="TIPO_DESTINO_NO_INFERIBLE",
                 nuevo_tipo=None,
-                matched_index=idx,
+                matched_index=None,
                 motivo="No se pudo inferir con seguridad el tipo de servicio correcto.",
+                confianza="baja",
+                reglas=type_rules,
+            )
+
+        idx, match_rules = self._match_candidate_line(glosa, filas_f2, target_type=target_type)
+        if idx is None:
+            return DecisionTipoServicio(
+                estado="REQUIERE_REVISION",
+                accion="SIN_MATCH_UNICO",
+                nuevo_tipo=None,
+                matched_index=None,
+                motivo="No se pudo identificar una unica linea a corregir en FURIPS.",
                 confianza="baja",
                 reglas=match_rules + type_rules,
             )
@@ -339,20 +351,8 @@ class GlosaTipoServicioProcessor:
             decision.reglas = ["2108_REDIRIGIDA_A_CAMBIO_TIPO"] + decision.reglas
             return decision
 
-        idx, match_rules = self._match_candidate_line(glosa, filas_f2)
-        if idx is None:
-            return DecisionTipoServicio(
-                estado="REQUIERE_REVISION",
-                accion="SIN_MATCH_UNICO",
-                nuevo_tipo=None,
-                matched_index=None,
-                motivo="No se pudo identificar una unica linea del item en FURIPS.",
-                confianza="baja",
-                reglas=match_rules,
-            )
-
         target_type, type_rules, confidence = self._infer_target_service_type(
-            str(glosa.datos_extra.get("descripcion_elemento") or get_campo(filas_f2[idx], f2.IDX_DESCRIPCION)),
+            str(glosa.datos_extra.get("descripcion_elemento") or ""),
             str(glosa.datos_extra.get("tipo_elemento", "") or ""),
             str(glosa.descripcion or ""),
         )
@@ -363,6 +363,18 @@ class GlosaTipoServicioProcessor:
                 nuevo_tipo=None,
                 matched_index=idx,
                 motivo="No se pudo inferir el tipo destino solo con factura.",
+                confianza="baja",
+                reglas=type_rules,
+            )
+
+        idx, match_rules = self._match_candidate_line(glosa, filas_f2, target_type=target_type)
+        if idx is None:
+            return DecisionTipoServicio(
+                estado="REQUIERE_REVISION",
+                accion="SIN_MATCH_UNICO",
+                nuevo_tipo=None,
+                matched_index=None,
+                motivo="No se pudo identificar una unica linea del item en FURIPS.",
                 confianza="baja",
                 reglas=match_rules + type_rules,
             )
@@ -389,7 +401,12 @@ class GlosaTipoServicioProcessor:
             reglas=match_rules + type_rules + ["2108_NO_QUIRURGICA_POR_FACTURA"],
         )
 
-    def _match_candidate_line(self, glosa: Glosa, filas_f2: List[List[str]]) -> Tuple[Optional[int], List[str]]:
+    def _match_candidate_line(
+        self,
+        glosa: Glosa,
+        filas_f2: List[List[str]],
+        target_type: Optional[str] = None,
+    ) -> Tuple[Optional[int], List[str]]:
         invoice_rows = self._invoice_rows(filas_f2, glosa.factura)
         logs: List[str] = []
         if not invoice_rows:
@@ -398,16 +415,33 @@ class GlosaTipoServicioProcessor:
         code = str(glosa.datos_extra.get("codigo_elemento") or "").strip()
         desc = self._norm_text(glosa.datos_extra.get("descripcion_elemento") or "")
         valor_glosado = self._to_float(glosa.datos_extra.get("valor_glosado"))
+        cantidad_glosada = self._to_float(glosa.datos_extra.get("cantidad_reclamada"))
+        source_type = self._infer_reported_service_type(glosa.datos_extra.get("tipo_elemento", ""))
 
         def exact_value(row: List[str]) -> bool:
             if valor_glosado is None:
                 return True
             return abs(self._get_row_total(row) - valor_glosado) < 0.01
 
+        def resolve_multiple(candidates: List[Tuple[int, List[str]]], base_rule: str) -> Tuple[Optional[int], Optional[List[str]]]:
+            if len(candidates) == 1:
+                return candidates[0][0], [base_rule]
+            if len(candidates) > 1:
+                idx, extra_rules = self._disambiguate_candidates(
+                    candidates,
+                    cantidad_glosada=cantidad_glosada,
+                    source_type=source_type,
+                    target_type=target_type,
+                )
+                if idx is not None:
+                    return idx, [base_rule] + extra_rules
+            return None, None
+
         if code:
             cand = [(idx, row) for idx, row in invoice_rows if get_campo(row, f2.IDX_CODIGO) == code and exact_value(row)]
-            if len(cand) == 1:
-                return cand[0][0], ["MATCH_CODIGO_Y_VALOR"]
+            idx, rules = resolve_multiple(cand, "MATCH_CODIGO_Y_VALOR")
+            if idx is not None:
+                return idx, rules or ["MATCH_CODIGO_Y_VALOR"]
             if len(cand) > 1:
                 logs.append("Multiples lineas con mismo codigo y valor.")
 
@@ -417,15 +451,17 @@ class GlosaTipoServicioProcessor:
                 for idx, row in invoice_rows
                 if self._norm_text(get_campo(row, f2.IDX_DESCRIPCION)) == desc and exact_value(row)
             ]
-            if len(cand) == 1:
-                return cand[0][0], ["MATCH_DESCRIPCION_Y_VALOR"]
+            idx, rules = resolve_multiple(cand, "MATCH_DESCRIPCION_Y_VALOR")
+            if idx is not None:
+                return idx, rules or ["MATCH_DESCRIPCION_Y_VALOR"]
             if len(cand) > 1:
                 logs.append("Multiples lineas con misma descripcion y valor.")
 
         if code:
             cand = [(idx, row) for idx, row in invoice_rows if get_campo(row, f2.IDX_CODIGO) == code]
-            if len(cand) == 1:
-                return cand[0][0], ["MATCH_CODIGO"]
+            idx, rules = resolve_multiple(cand, "MATCH_CODIGO")
+            if idx is not None:
+                return idx, rules or ["MATCH_CODIGO"]
             if len(cand) > 1:
                 logs.append("Multiples lineas con mismo codigo.")
 
@@ -435,12 +471,81 @@ class GlosaTipoServicioProcessor:
                 for idx, row in invoice_rows
                 if self._norm_text(get_campo(row, f2.IDX_DESCRIPCION)) == desc
             ]
-            if len(cand) == 1:
-                return cand[0][0], ["MATCH_DESCRIPCION"]
+            idx, rules = resolve_multiple(cand, "MATCH_DESCRIPCION")
+            if idx is not None:
+                return idx, rules or ["MATCH_DESCRIPCION"]
             if len(cand) > 1:
                 logs.append("Multiples lineas con misma descripcion.")
 
         return None, logs or ["No hubo match unico."]
+
+    def _disambiguate_candidates(
+        self,
+        candidates: List[Tuple[int, List[str]]],
+        cantidad_glosada: Optional[float],
+        source_type: Optional[str],
+        target_type: Optional[str],
+    ) -> Tuple[Optional[int], List[str]]:
+        reglas: List[str] = []
+        current = list(candidates)
+
+        if cantidad_glosada is not None:
+            by_quantity = [
+                (idx, row)
+                for idx, row in current
+                if abs(self._get_row_quantity(row) - cantidad_glosada) < 0.01
+            ]
+            if len(by_quantity) == 1:
+                return by_quantity[0][0], ["MATCH_CANTIDAD"]
+            if by_quantity:
+                current = by_quantity
+                reglas.append("FILTRADO_POR_CANTIDAD")
+
+        if source_type:
+            by_source_type = [
+                (idx, row)
+                for idx, row in current
+                if get_campo(row, f2.IDX_TIPO) == source_type
+            ]
+            if len(by_source_type) == 1:
+                return by_source_type[0][0], reglas + ["MATCH_TIPO_REPORTADO"]
+            if by_source_type:
+                current = by_source_type
+                reglas.append("PRIORIZAR_TIPO_REPORTADO")
+
+        if target_type:
+            by_pending_type = [
+                (idx, row)
+                for idx, row in current
+                if get_campo(row, f2.IDX_TIPO) != target_type
+            ]
+            if len(by_pending_type) == 1:
+                return by_pending_type[0][0], reglas + ["MATCH_TIPO_AUN_NO_CORREGIDO"]
+            if by_pending_type:
+                current = by_pending_type
+                reglas.append("PRIORIZAR_TIPO_AUN_NO_CORREGIDO")
+
+        if self._all_candidates_equivalent(current):
+            return current[0][0], reglas + ["MATCH_PRIMERA_OCURRENCIA_EQUIVALENTE"]
+
+        return None, reglas
+
+    def _all_candidates_equivalent(self, candidates: List[Tuple[int, List[str]]]) -> bool:
+        if not candidates:
+            return False
+        signatures = {
+            (
+                get_campo(row, f2.IDX_TIPO),
+                get_campo(row, f2.IDX_CODIGO),
+                self._norm_text(get_campo(row, f2.IDX_DESCRIPCION)),
+                get_campo(row, f2.IDX_CANTIDAD),
+                get_campo(row, f2.IDX_VLR_UNIT),
+                get_campo(row, f2.IDX_VLR_TOTAL),
+                get_campo(row, f2.IDX_VLR_RECLAM),
+            )
+            for _, row in candidates
+        }
+        return len(signatures) == 1
 
     def _invoice_rows(self, filas_f2: List[List[str]], factura: str) -> List[Tuple[int, List[str]]]:
         factura_norm = str(factura).strip()
@@ -491,6 +596,25 @@ class GlosaTipoServicioProcessor:
             return None, ["INSUMO_NO_SE_ASIGNA_A_5_SIN_NUTRICION"], "baja"
         return None, [], "baja"
 
+    def _infer_reported_service_type(self, tipo_elemento: object) -> Optional[str]:
+        tipo_excel = self._norm_text(tipo_elemento)
+        tipo_map = {
+            "MEDICAMENTOS": "1",
+            "MEDICAMENTO": "1",
+            "PROCEDIMIENTOS": "2",
+            "PROCEDIMIENTO": "2",
+            "TRANSPORTE PRIMARIO": "3",
+            "TRANSPORTE SECUNDARIO": "4",
+            "INSUMO": "5",
+            "INSUMOS": "5",
+            "DISPOSITIVOS MEDICOS": "6",
+            "DISPOSITIVO MEDICO": "6",
+            "MATERIAL DE OSTEOSINTESIS": "7",
+            "OSTEOSINTESIS": "7",
+            "NO INCLUIDO MANUAL TARIFARIO": "8",
+        }
+        return tipo_map.get(tipo_excel)
+
     def _requires_more_supports(self, descripcion_glosa: str) -> bool:
         return self._has_any(self._norm_text(descripcion_glosa), EXTERNAL_SUPPORT_PATTERNS)
 
@@ -507,6 +631,12 @@ class GlosaTipoServicioProcessor:
             except Exception:
                 continue
         return 0.0
+
+    def _get_row_quantity(self, row: List[str]) -> float:
+        try:
+            return float((row[f2.IDX_CANTIDAD] or "0").strip() or 0)
+        except Exception:
+            return 0.0
 
     def _to_float(self, value: object) -> Optional[float]:
         try:

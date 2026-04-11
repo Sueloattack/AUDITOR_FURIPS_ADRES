@@ -16,7 +16,6 @@ AUDITOR_FURIPS_ADRES/
 │   ├── ai_extractor.py     # Extracción de datos con GPT-4o Vision
 │   ├── glosa_2108_processor.py  # Procesador dedicado para glosa 2108
 │   ├── ocr_service.py      # Procesamiento de PDFs e imágenes
-│   ├── post_reforzar_2108_v2.py # Post-procesador 2108 v2 para promoción y refuerzo
 │   ├── surgical_writer.py  # Reorganización y corrección de bloques quirúrgicos
 │   ├── validator.py        # Validaciones de integridad y normalización
 │   ├── glosa_router.py     # Lógica de ruteo y manejo de discrepancias
@@ -44,11 +43,11 @@ AUDITOR_FURIPS_ADRES/
 En esta iteración se incorporaron cambios orientados a endurecer la lógica de auditoría quirúrgica, especialmente para glosa 2108, y a mejorar la trazabilidad de los resultados:
 
 - **Procesador dedicado para glosa 2108**: Se agregó `services/glosa_2108_processor.py` para clasificar casos, bloquear reconstrucciones inseguras, detectar ambigüedad entre bloques y validar cierres quirúrgicos con mayor rigor.
-- **Post-procesador 2108 v2**: Se añadió `services/post_reforzar_2108_v2.py` y su integración en pruebas masivas para promover casos con bloque exacto, reforzar bloques mínimos padre → cirujano y generar reportes de pendientes posteriores al pipeline.
+- **Ruta agrupada 2108 por factura**: La auditoría ahora toma las glosas 2108 de procedimientos por factura completa, reutiliza bloques resueltos dentro de la misma factura y elimina la necesidad de una post-auditoría separada.
 - **Reconstrucción y análisis offline**: Se sumaron scripts y documentación en `Analizar/` para reconstrucción de FURIPS2 desde Excel ADRES, cierre metodológico del paquete 31011 y plan operativo para reducción de fallos 2108.
 - **Mejoras en reacondicionamiento y reportería**: El flujo de reacondicionamiento ahora valida mejor la cuadratura por factura, controla líneas con decimales y genera salidas más útiles para auditoría y seguimiento.
-- **Prueba integral de extremo a extremo**: `scripts/test_gigante.py` quedó preparado para ejecutar reacondicionamiento, auditoría y post-refuerzo 2108 v2 en una sola corrida.
-- **Dependencias para extracción PDF**: Se reforzó el stack de lectura de PDF con `pypdf` para soportar el análisis de soportes físicos dentro del post-proceso.
+- **Guardrail económico del FURIPS2**: El pipeline compara la salida contra el snapshot reacondicionado base y revierte solo las facturas que rompen la economía objetivo.
+- **Pruebas masivas alineadas al flujo oficial**: `scripts/test_gigante.py` y `tmp/run_2108_dirigido.py` ejecutan reacondicionamiento y auditoría sin post-procesos adicionales.
 
 ## 🎯 Lo que buscamos lograr (Roadmap)
 
