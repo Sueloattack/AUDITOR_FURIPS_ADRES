@@ -3,6 +3,7 @@ Servidor Flask — AUDITOR FURIPS ADRES V4.0.
 Expone la interfaz web y la API REST para gestionar el proceso de auditoría.
 """
 import os
+import re
 import uuid
 import json
 import time
@@ -13,11 +14,13 @@ from flask import (
     send_file, Response, stream_with_context
 )
 from flask_cors import CORS
+import pandas as pd
 from werkzeug.utils import secure_filename
 
 import config
 from pipeline import AuditorPipeline
 from database.db_connector import probar_conexion
+from services.excel_reader import _encontrar_columna
 from services.furips_reacondicionador import reacondicionar_desde_excel
 from reports.excel_reporter import generar_reporte_reacondicionamiento
 
@@ -33,6 +36,8 @@ jobs: dict = {}
 jobs_lock = threading.Lock()
 
 EXTENSIONES_PERMITIDAS = {".txt", ".xlsx", ".xls"}
+PATRONES_FACTURA_HOJA1 = [r"factura", r"n[úu]mero.*cuenta", r"cuenta.*cobro", r"num.*fact"]
+PATRONES_FACTURA_HOJA2 = [r"n[úu]mero.*factura", r"factura"]
 
 
 def _ext_valida(filename: str) -> bool:
@@ -44,6 +49,89 @@ def _guardar_upload(archivo, nombre_destino: str) -> str:
     ruta = os.path.join(config.UPLOAD_DIR, nombre_destino)
     archivo.save(ruta)
     return ruta
+
+
+def _parsear_facturas_objetivo(texto: str) -> list[str]:
+    facturas: list[str] = []
+    vistos: set[str] = set()
+    for token in re.split(r"[\r\n\t,;]+", texto or ""):
+        factura = str(token).strip().upper()
+        if not factura or factura in vistos:
+            continue
+        vistos.add(factura)
+        facturas.append(factura)
+    return facturas
+
+
+def _filtrar_excel_por_facturas(ruta_excel: str, ruta_salida: str, facturas_objetivo: list[str]) -> dict:
+    objetivos = {str(factura).strip().upper() for factura in facturas_objetivo if str(factura).strip()}
+    if not objetivos:
+        return {
+            "ruta_excel": ruta_excel,
+            "filas_hoja1": 0,
+            "filas_hoja2": 0,
+            "facturas_encontradas": 0,
+        }
+
+    df1 = pd.read_excel(ruta_excel, sheet_name="Hoja1", dtype=str).fillna("")
+    df2 = pd.read_excel(ruta_excel, sheet_name="Hoja2", dtype=str).fillna("")
+
+    col_factura_h1 = _encontrar_columna(df1, PATRONES_FACTURA_HOJA1)
+    col_factura_h2 = "Número de Factura" if "Número de Factura" in df2.columns else _encontrar_columna(df2, PATRONES_FACTURA_HOJA2)
+
+    if not col_factura_h1:
+        raise RuntimeError("No se encontró la columna de factura en Hoja1 para aplicar el filtro dirigido.")
+    if not col_factura_h2:
+        raise RuntimeError("No se encontró la columna de factura en Hoja2 para aplicar el filtro dirigido.")
+
+    df1_filtrado = df1[df1[col_factura_h1].astype(str).str.strip().str.upper().isin(objetivos)].copy()
+    df2_filtrado = df2[df2[col_factura_h2].astype(str).str.strip().str.upper().isin(objetivos)].copy()
+
+    if df1_filtrado.empty:
+        raise RuntimeError("Ninguna de las facturas objetivo aparece en Hoja1 del Excel cargado.")
+    if df2_filtrado.empty:
+        raise RuntimeError("Ninguna de las facturas objetivo aparece en Hoja2 del Excel cargado.")
+
+    os.makedirs(os.path.dirname(ruta_salida), exist_ok=True)
+    with pd.ExcelWriter(ruta_salida, engine="openpyxl") as writer:
+        df1_filtrado.to_excel(writer, sheet_name="Hoja1", index=False)
+        df2_filtrado.to_excel(writer, sheet_name="Hoja2", index=False)
+
+    facturas_encontradas = set(df1_filtrado[col_factura_h1].astype(str).str.strip().str.upper())
+    return {
+        "ruta_excel": ruta_salida,
+        "filas_hoja1": int(len(df1_filtrado)),
+        "filas_hoja2": int(len(df2_filtrado)),
+        "facturas_encontradas": int(len(facturas_encontradas)),
+    }
+
+
+def _obtener_ruta_excel_procesado(job_id: str, job: dict, logger_cb=None) -> str:
+    facturas_objetivo = job.get("facturas_objetivo") or []
+    if not facturas_objetivo:
+        return job["rutas"]["excel"]
+
+    ruta_filtrada = job["rutas"].get("excel_filtrado")
+    if ruta_filtrada and os.path.isfile(ruta_filtrada):
+        return ruta_filtrada
+
+    ruta_filtrada = os.path.join(config.UPLOAD_DIR, f"excel_filtrado_{job_id}.xlsx")
+    resultado_filtro = _filtrar_excel_por_facturas(job["rutas"]["excel"], ruta_filtrada, facturas_objetivo)
+
+    with jobs_lock:
+        jobs[job_id]["rutas"]["excel_filtrado"] = resultado_filtro["ruta_excel"]
+        jobs[job_id]["filtro_facturas_resultado"] = resultado_filtro
+
+    if logger_cb:
+        logger_cb(
+            "[FILTRO] Excel dirigido generado con "
+            f"{resultado_filtro['facturas_encontradas']} facturas, "
+            f"{resultado_filtro['filas_hoja1']} filas en Hoja1 y "
+            f"{resultado_filtro['filas_hoja2']} filas en Hoja2.",
+            "INFO",
+        )
+
+    return resultado_filtro["ruta_excel"]
 
 
 def _agregar_log(job_id: str, mensaje: str, nivel: str = "INFO"):
@@ -111,6 +199,7 @@ def api_upload():
 
     job_id = str(uuid.uuid4())[:8]
     rutas  = {}
+    facturas_objetivo = _parsear_facturas_objetivo(request.form.get("facturas_objetivo", ""))
 
     for nombre in archivos_requeridos:
         archivo = request.files[nombre]
@@ -144,10 +233,17 @@ def api_upload():
             "error":      None,
             "created_at": datetime.now().isoformat(),
             "rutas":      rutas,
-            "invoice_dir": job_invoice_dir
+            "invoice_dir": job_invoice_dir,
+            "facturas_objetivo": facturas_objetivo,
         }
 
-    return jsonify({"ok": True, "job_id": job_id, "rutas": {k: os.path.basename(v) for k, v in rutas.items()}})
+    return jsonify({
+        "ok": True,
+        "job_id": job_id,
+        "rutas": {k: os.path.basename(v) for k, v in rutas.items()},
+        "facturas_objetivo_count": len(facturas_objetivo),
+        "facturas_objetivo": facturas_objetivo,
+    })
 
 
 @app.route("/api/process/<job_id>", methods=["POST"])
@@ -180,9 +276,10 @@ def api_process(job_id: str):
 
         pipeline = AuditorPipeline(logger_cb=log_fn)
         try:
+            ruta_excel_proc = _obtener_ruta_excel_procesado(job_id, job, log_fn)
             # Sincronizar con la firma: ruta_excel, ruta_furips1, ruta_furips2, salida_dir
             resultado = pipeline.ejecutar(
-                ruta_excel   = rutas["excel"],
+                ruta_excel   = ruta_excel_proc,
                 ruta_furips1 = ruta_furips1_proc,
                 ruta_furips2 = ruta_furips2_proc,
                 salida_dir   = config.OUTPUT_DIR,
@@ -229,6 +326,18 @@ def api_reacondicionar(job_id: str):
     rutas = job["rutas"]
     body = request.get_json(silent=True) or {}
     modo_target = str(body.get("modo_target") or body.get("modo") or "glosado").strip().lower()
+    facturas_body = body.get("facturas_objetivo")
+    if isinstance(facturas_body, list):
+        facturas_objetivo = _parsear_facturas_objetivo("\n".join(str(item) for item in facturas_body))
+    else:
+        facturas_objetivo = _parsear_facturas_objetivo(str(facturas_body or ""))
+
+    if facturas_objetivo:
+        with jobs_lock:
+            jobs[job_id]["facturas_objetivo"] = facturas_objetivo
+            jobs[job_id]["rutas"].pop("excel_filtrado", None)
+            jobs[job_id].pop("filtro_facturas_resultado", None)
+        job = jobs[job_id]
 
     def _run_reacond():
         inicio = time.perf_counter()
@@ -236,8 +345,15 @@ def api_reacondicionar(job_id: str):
             _agregar_log(job_id, msg, nivel)
 
         try:
+            if facturas_objetivo:
+                log_fn(f"[FILTRO] Facturas objetivo recibidas para reacondicionamiento: {len(facturas_objetivo)}", "INFO")
+            ruta_excel_proc = _obtener_ruta_excel_procesado(job_id, job, log_fn)
+            if ruta_excel_proc == rutas["excel"]:
+                log_fn("[FILTRO] Reacondicionamiento usando el Excel original cargado.", "INFO")
+            else:
+                log_fn(f"[FILTRO] Reacondicionamiento usando Excel dirigido: {os.path.basename(ruta_excel_proc)}", "INFO")
             resultado_reac = reacondicionar_desde_excel(
-                ruta_excel=rutas["excel"],
+                ruta_excel=ruta_excel_proc,
                 ruta_furips1=rutas["furips1"],
                 ruta_furips2=rutas["furips2"],
                 salida_dir=config.OUTPUT_DIR,
@@ -265,6 +381,7 @@ def api_reacondicionar(job_id: str):
                     **resultado_reac,
                     "reporte_reacondicionamiento": ruta_rep_reac,
                     "duracion_humana": resultado_reac.get("duracion_humana") or _formatear_duracion(time.perf_counter() - inicio),
+                    "excel_filtrado": ruta_excel_proc if ruta_excel_proc != rutas["excel"] else None,
                 }
 
             log_fn(f"[REACOND] Reacondicionamiento terminado. Ya puedes iniciar auditoria. Tiempo total: {resultado_reac.get('duracion_humana') or _formatear_duracion(time.perf_counter() - inicio)}")
@@ -367,8 +484,8 @@ def api_download(job_id: str, file_type: str):
     if file_type not in tipos_pre and job["status"] != "completed":
         return jsonify({"ok": False, "error": "Resultado no disponible"}), 404
 
-    resultado = job.get("result", {})
-    preprocess = job.get("preprocess_result", {})
+    resultado = job.get("result") or {}
+    preprocess = job.get("preprocess_result") or {}
 
     if file_type == "furips2":
         ruta = resultado.get("furips2_corregido")

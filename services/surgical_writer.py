@@ -21,6 +21,19 @@ def _get_val(fila: list) -> int:
         return 0
 
 
+def _resolver_consecutivo_base(lineas: List[List[str]], consecutivo_fallback: int) -> str:
+    """Preserva el consecutivo original de la factura para todas las líneas reconstruidas."""
+    conteo: dict[str, int] = {}
+    for fila in lineas:
+        consecutivo = get_campo(fila, f2.IDX_CONSECUTIVO).strip()
+        if consecutivo:
+            conteo[consecutivo] = conteo.get(consecutivo, 0) + 1
+
+    if conteo:
+        return max(conteo.items(), key=lambda item: (item[1], item[0]))[0]
+    return str(consecutivo_fallback)
+
+
 def clasificar_lineas_quirurgicas(
     lineas: List[List[str]],
     codigo_soat: str,
@@ -112,6 +125,7 @@ def organizar_bloques_originales(
     cod_h      = str(datos_honorario.get("codigo_honorario", "")).strip()
     grupo_str  = str(datos_honorario.get("grupo_quirurgico", "00")).zfill(2)
     desc_proc  = str(datos_honorario.get("descripcion", "PROCEDIMIENTO " + codigo_padre)).strip()
+    consecutivo_base = _resolver_consecutivo_base(lineas_originales, consecutivo_ini)
 
     # Fallback: Intentar extraer grupo de las descripciones originales si no viene en BD
     if grupo_str == "00":
@@ -179,7 +193,6 @@ def organizar_bloques_originales(
             return []
 
     bloques_finales = []
-    consecutivo     = consecutivo_ini
 
     # Para cada especialista buscamos los hijos que tienen el MISMO porcentaje
     # (el primer hijo compatible de cada categoría se asigna a este bloque)
@@ -206,20 +219,18 @@ def organizar_bloques_originales(
             desc_limpia = desc_proc
 
         padre_row = [
-            factura, str(consecutivo), "2", codigo_padre,
+            factura, consecutivo_base, "2", codigo_padre,
             desc_limpia[:100],
             "0", "0", "0", "0"
         ]
-        consecutivo += 1
         bloque_actual.append(padre_row)
 
         # B) Cirujano — preservar el valor original, actualizar código y descripción
         esp_copy = list(esp_fila)
-        esp_copy[f2.IDX_CONSECUTIVO] = str(consecutivo)
+        esp_copy[f2.IDX_CONSECUTIVO] = consecutivo_base
         # Si no hay código de honorario mapeado, usamos el código que traía la línea (que suele ser el SOAT)
         esp_copy[f2.IDX_CODIGO]      = cod_h if cod_h else get_campo(esp_fila, f2.IDX_CODIGO).strip()
         esp_copy[f2.IDX_DESCRIPCION] = f2.FORMATO_DESC_CIRUJANO.format(cod_padre=codigo_padre, grupo=grupo_str)
-        consecutivo += 1
         bloque_actual.append(esp_copy)
 
         # C) Hijos en orden ADRES — usar el primer hijo compatible con el MISMO porcentaje
@@ -259,9 +270,8 @@ def organizar_bloques_originales(
 
             if hijo_elegido:
                 h_copy = list(hijo_elegido)
-                h_copy[f2.IDX_CONSECUTIVO] = str(consecutivo)
+                h_copy[f2.IDX_CONSECUTIVO] = consecutivo_base
                 h_copy[f2.IDX_DESCRIPCION] = template.format(cod_padre=codigo_padre, grupo=grupo_str)
-                consecutivo += 1
                 bloque_actual.append(h_copy)
 
         if log_fn:

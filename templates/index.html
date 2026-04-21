@@ -192,6 +192,23 @@
     </div>
   </div>
 
+  <div class="glass rounded-2xl p-5 space-y-3">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h3 class="text-sm font-semibold text-white">Facturas Objetivo</h3>
+        <p class="text-xs text-slate-400 mt-1">Opcional. Pega una lista desde Excel, una factura por linea. Si lo dejas vacio, el sistema procesara todo el Excel.</p>
+      </div>
+      <div id="facturas-objetivo-resumen" class="text-xs text-cyan-300 font-medium text-right">Sin filtro dirigido</div>
+    </div>
+    <textarea
+      id="facturas-objetivo"
+      rows="6"
+      spellcheck="false"
+      placeholder="FECR335242&#10;FECR335242&#10;FECR337149"
+      class="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition-all focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/20 font-mono"
+    ></textarea>
+  </div>
+
   <!-- BOTÓN PRINCIPAL -->
   <div class="flex justify-center">
     <button id="btn-reacondicionar" onclick="iniciarReacondicionamiento()" disabled
@@ -326,6 +343,52 @@
   let reacondicionadoOk = false;
   let duracionReacond = null;
 
+  function invalidarJobActual() {
+    if (!currentJobId) return;
+    currentJobId = null;
+    reacondicionadoOk = false;
+    duracionReacond = null;
+    document.getElementById('reac-downloads').classList.add('hidden');
+    document.getElementById('section-results').classList.add('hidden');
+    resetearBtn();
+  }
+
+  function obtenerFacturasObjetivo() {
+    const raw = document.getElementById('facturas-objetivo')?.value || '';
+    const tokens = raw.split(/[\r\n\t,;]+/);
+    const unicas = [];
+    const vistas = new Set();
+
+    tokens.forEach(token => {
+      const factura = token.trim().toUpperCase();
+      if (!factura || vistas.has(factura)) return;
+      vistas.add(factura);
+      unicas.push(factura);
+    });
+
+    return unicas;
+  }
+
+  function actualizarResumenFacturasObjetivo() {
+    const resumen = document.getElementById('facturas-objetivo-resumen');
+    if (!resumen) return;
+
+    invalidarJobActual();
+
+    const raw = document.getElementById('facturas-objetivo')?.value || '';
+    const filas = raw.split(/[\r\n]+/).map(v => v.trim()).filter(Boolean).length;
+    const unicas = obtenerFacturasObjetivo().length;
+
+    if (!unicas) {
+      resumen.textContent = 'Sin filtro dirigido';
+      resumen.className = 'text-xs text-cyan-300 font-medium text-right';
+      return;
+    }
+
+    resumen.textContent = `${filas} fila(s) pegadas • ${unicas} factura(s) \u00fanica(s)`;
+    resumen.className = 'text-xs text-emerald-300 font-medium text-right';
+  }
+
   // ─── Drag & Drop ──────────────────────────────────────────────────
   function dragOver(e, dzId) {
     e.preventDefault();
@@ -349,6 +412,7 @@
   }
   function onFileSelected(input, dzId, labelId) {
     if (!input.files.length) return;
+    invalidarJobActual();
     const files = input.files;
     const dz   = document.getElementById(dzId);
     const lbl  = document.getElementById(labelId);
@@ -413,6 +477,11 @@
     formData.append('furips2', document.getElementById('file-furips2').files[0]);
     formData.append('excel', document.getElementById('file-excel').files[0]);
 
+    const facturasObjetivo = obtenerFacturasObjetivo();
+    if (facturasObjetivo.length) {
+      formData.append('facturas_objetivo', facturasObjetivo.join('\n'));
+    }
+
     const pdfFiles = document.getElementById('file-pdf').files;
     for (let i = 0; i < pdfFiles.length; i++) {
       formData.append('facturas_pdf', pdfFiles[i]);
@@ -433,7 +502,10 @@
     }
 
     currentJobId = uploadRes.job_id;
-    toast(`✓ Archivos subidos (job ${currentJobId})`, 'success');
+    const filtroMsg = uploadRes.facturas_objetivo_count
+      ? ` • filtro dirigido: ${uploadRes.facturas_objetivo_count} factura(s)`
+      : '';
+    toast(`✓ Archivos subidos (job ${currentJobId})${filtroMsg}`, 'success');
     return true;
   }
 
@@ -456,7 +528,13 @@
     document.getElementById('console-log').innerHTML = '';
     setStep(2);
 
-    const res = await fetch(`/api/reacondicionar/${currentJobId}`, { method: 'POST' });
+    const res = await fetch(`/api/reacondicionar/${currentJobId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        facturas_objetivo: obtenerFacturasObjetivo(),
+      }),
+    });
     const data = await res.json();
     if (!data.ok) {
       mostrarError(data.error || 'Error al iniciar reacondicionamiento');
@@ -610,9 +688,58 @@
   }
 
   // ─── Descarga ─────────────────────────────────────────────────────
-  function descargar(tipo) {
-    if (!currentJobId) return;
-    window.location.href = `/api/download/${currentJobId}/${tipo}`;
+  function _nombreDescargaDesdeHeaders(headers, fallback) {
+    const contentDisposition = headers.get('Content-Disposition') || '';
+    const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+      return decodeURIComponent(utf8Match[1]);
+    }
+
+    const basicMatch = contentDisposition.match(/filename="?([^";]+)"?/i);
+    if (basicMatch && basicMatch[1]) {
+      return basicMatch[1];
+    }
+
+    return fallback;
+  }
+
+  async function descargar(tipo) {
+    if (!currentJobId) {
+      toast('No hay un proceso disponible para descargar.', 'error');
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/download/${currentJobId}/${tipo}`);
+      if (!response.ok) {
+        let mensaje = 'No fue posible descargar el archivo.';
+        const contentType = response.headers.get('Content-Type') || '';
+
+        if (contentType.includes('application/json')) {
+          const data = await response.json();
+          mensaje = data.error || mensaje;
+        } else {
+          const texto = await response.text();
+          if (texto) mensaje = texto;
+        }
+
+        throw new Error(mensaje);
+      }
+
+      const blob = await response.blob();
+      const fallback = `${tipo}_${currentJobId}`;
+      const nombre = _nombreDescargaDesdeHeaders(response.headers, fallback);
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = nombre;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      toast('❌ ' + (error.message || 'No fue posible descargar el archivo.'), 'error');
+    }
   }
 
   // ─── Steps ────────────────────────────────────────────────────────
@@ -643,6 +770,8 @@
     reacondicionadoOk = false;
     duracionReacond = null;
     uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
+    document.getElementById('facturas-objetivo').value = '';
+    actualizarResumenFacturasObjetivo();
     ['furips1','furips2','excel'].forEach(k => {
       document.getElementById(`file-${k}`).value = '';
       document.getElementById(`dz-${k}`).classList.remove('has-file','dragover');
@@ -674,6 +803,8 @@
 
   // ─── Init ─────────────────────────────────────────────────────────
   document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('facturas-objetivo')?.addEventListener('input', actualizarResumenFacturasObjetivo);
+    actualizarResumenFacturasObjetivo();
     testDB();
   });
 </script>
