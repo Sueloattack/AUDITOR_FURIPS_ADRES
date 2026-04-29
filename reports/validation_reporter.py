@@ -44,7 +44,7 @@ def generar_reporte_validacion(resultado: Dict, ruta_salida: str) -> str:
             cell.border = thin_border
 
     def style_data(ws, row, ncols, severity):
-        fill = error_fill if severity == "ERROR" else (warn_fill if severity == "WARN" else ok_fill)
+        fill = error_fill if severity == "ERROR" else (warn_fill if severity == "ADVERTENCIA" else ok_fill)
         for col in range(1, ncols + 1):
             cell = ws.cell(row=row, column=col)
             cell.fill = fill
@@ -110,7 +110,7 @@ def generar_reporte_validacion(resultado: Dict, ruta_salida: str) -> str:
         ws3.cell(row=i, column=2, value=info.get("errors", 0))
         ws3.cell(row=i, column=3, value=info.get("warnings", 0))
         ws3.cell(row=i, column=4, value=info.get("errors", 0) + info.get("warnings", 0))
-        sev = "ERROR" if info.get("errors", 0) > 0 else ("WARN" if info.get("warnings", 0) > 0 else "INFO")
+        sev = "ERROR" if info.get("errors", 0) > 0 else ("ADVERTENCIA" if info.get("warnings", 0) > 0 else "INFO")
         style_data(ws3, i, len(ws3_headers), sev)
     for col in range(1, 5):
         ws3.column_dimensions[get_column_letter(col)].width = 22

@@ -178,7 +178,7 @@ class PlanoValidator:
         self.logger_cb = logger_cb
         self.desde_web = desde_web
         self.findings: List[Dict] = []
-        self._counts = {"passed": 0, "warnings": 0, "errors": 0}
+        self._counts = {"passed": 0, "advertencias": 0, "errors": 0}
         self._ia_llamadas = 0
 
     def log(self, msg: str, nivel: str = "INFO"):
@@ -192,8 +192,8 @@ class PlanoValidator:
         """Registra un hallazgo."""
         if severity == "ERROR":
             self._counts["errors"] += 1
-        elif severity == "WARN":
-            self._counts["warnings"] += 1
+        elif severity == "ADVERTENCIA":
+            self._counts["advertencias"] += 1
         else:
             self._counts["passed"] += 1
 
@@ -333,7 +333,7 @@ class PlanoValidator:
             # B08: Complejidad Quirúrgica
             comp_quir = get_campo(fila, 38)
             if comp_quir and comp_quir not in CATALOGO_COMPLEJIDAD_QUIRURGICA:
-                self._add("B08", "ESTRUCTURA_F1", "WARN", "2108",
+                self._add("B08", "ESTRUCTURA_F1", "ADVERTENCIA", "2108",
                           factura=factura, linea=num_fila, campo="Complejidad Quirúrgica",
                           valor_actual=comp_quir,
                           mensaje=f"Complejidad '{comp_quir}' no está en catálogo 1,2,3.")
@@ -574,7 +574,7 @@ class PlanoValidator:
         # F06: Cada factura en F1 existe en F2 (advertencia)
         for factura_f1 in facturas_f1:
             if factura_f1 and factura_f1 not in facturas_f2:
-                self._add("F06", "COHERENCIA", "WARN", "2103",
+                self._add("F06", "COHERENCIA", "ADVERTENCIA", "2103",
                           factura=factura_f1,
                           mensaje=f"Factura '{factura_f1}' existe en FURIPS1 pero NO en FURIPS2.")
 
@@ -681,7 +681,7 @@ class PlanoValidator:
                     try:
                         datos = obtener_datos_honorario(codigo)
                         if not datos:
-                            self._add("D07", "BLOQUE_QUIRURGICO", "WARN", "2108",
+                            self._add("D07", "BLOQUE_QUIRURGICO", "ADVERTENCIA", "2108",
                                       factura=factura, linea=num_fila, campo="Codigo Padre",
                                       valor_actual=codigo,
                                       mensaje=f"Codigo {codigo} no encontrado en la BD de honorarios.",
@@ -698,7 +698,7 @@ class PlanoValidator:
                             tiene_cirujano = True
                             # D04: Verificar que honorario sea 39XXX
                             if not re.fullmatch(r"39\d{3}", cod_h):
-                                self._add("D04", "BLOQUE_QUIRURGICO", "WARN", "2108",
+                                self._add("D04", "BLOQUE_QUIRURGICO", "ADVERTENCIA", "2108",
                                           factura=factura, linea=num_fila_h, campo="Honorario",
                                           valor_actual=cod_h,
                                           mensaje=f"Honorario cirujano {cod_h} no es formato 39XXX.",
@@ -730,7 +730,7 @@ class PlanoValidator:
                                         continue  # OK, es un componente valido
                                     # Si no esta en grupo ni es renombre, podria ser huerfano
                                     if "HONORARIOS" in desc_h or "DERECHOS DE SALA" in desc_h or "MATERIALES" in desc_h:
-                                        self._add("D06", "BLOQUE_QUIRURGICO", "WARN", "2108",
+                                        self._add("D06", "BLOQUE_QUIRURGICO", "ADVERTENCIA", "2108",
                                                   factura=factura, linea=num_fila_h, campo="Componente",
                                                   valor_actual=cod_h,
                                                   mensaje=f"Componente {cod_h} no pertenece al grupo {grupo} del padre {cod_p}.",
@@ -814,7 +814,7 @@ class PlanoValidator:
                 elif tipo_esperado in {"3", "4", "5"} and tipo_actual not in {"3", "4", "5"}:
                     severidad = "ERROR"  # Transporte/nutricion mal clasificado
                 else:
-                    severidad = "WARN"
+                    severidad = "ADVERTENCIA"
 
                 nombres_tipo = {"1": "Medicamentos", "2": "Procedimientos", "3": "Transporte Primario",
                                 "4": "Transporte Secundario", "5": "Insumos", "6": "Dispositivos Medicos",
@@ -832,7 +832,7 @@ class PlanoValidator:
                 # Verificar codigos que normalmente son procedimientos pero tienen tipo raro
                 if re.fullmatch(r"\d{5}", codigo) and not re.fullmatch(r"39\d{3}", codigo):
                     if tipo_actual in {"1", "6", "7"}:
-                        self._add("E08", "TIPO_SERVICIO", "WARN", "2110",
+                        self._add("E08", "TIPO_SERVICIO", "ADVERTENCIA", "2110",
                                   factura=factura, linea=num_fila, campo="Tipo Servicio",
                                   valor_actual=tipo_actual,
                                   mensaje=f"Codigo {codigo} parece un procedimiento (5 digitos) pero tipo={tipo_actual}.",
@@ -955,14 +955,14 @@ class PlanoValidator:
                 placa_f1 = get_campo(fila, 29)
                 placa_102 = analisis.get("placa_detectada", "")
                 if placa_102 and placa_f1 and placa_102.upper() != placa_f1.upper():
-                    self._add("G02", "CAMPO_102", "WARN", "2103",
+                    self._add("G02", "CAMPO_102", "ADVERTENCIA", "2103",
                               factura=factura, linea=num_fila, campo="Placa",
                               valor_actual=f"F1={placa_f1}",
                               valor_esperado=f"Campo102={placa_102}",
                               mensaje=f"Placa en campo 102 ({placa_102}) no coincide con F1[30] ({placa_f1}).",
                               sugerencia="Verifica que la placa del vehiculo sea correcta.")
                 if analisis["menciona_vehiculo"] and not placa_f1 and est_aseg in {"1", "2", "4", "6", "7", "8"}:
-                    self._add("G02", "CAMPO_102", "WARN", "2103",
+                    self._add("G02", "CAMPO_102", "ADVERTENCIA", "2103",
                               factura=factura, linea=num_fila, campo="Placa",
                               mensaje="Campo 102 menciona vehiculo pero F1[30] (placa) esta vacio.",
                               sugerencia="Registra la placa del vehiculo.")
@@ -971,7 +971,7 @@ class PlanoValidator:
                 # Si es peaton, verificar que no haya campos de conductor llenos incorrectamente
                 est_aseg = get_campo(fila, 27)
                 if est_aseg in {"1", "2", "4", "6", "7", "8"}:
-                    self._add("G01", "CAMPO_102", "WARN", "2103",
+                    self._add("G01", "CAMPO_102", "ADVERTENCIA", "2103",
                               factura=factura, linea=num_fila, campo="Estado Aseguramiento",
                               valor_actual=est_aseg,
                               mensaje="Campo 102 dice 'peaton' pero Estado Aseguramiento indica vehiculo involucrado.",
@@ -995,7 +995,7 @@ class PlanoValidator:
             cups_ppal = get_campo(fila_f1, 39)  # cod_cups_quirurgico_principal
 
             if not cups_hosp and not cups_ppal:
-                self._add("G03", "CUPS", "WARN", "2108",
+                self._add("G03", "CUPS", "ADVERTENCIA", "2108",
                           factura=factura, linea=num_fila, campo="CUPS",
                           mensaje="Hay procedimientos en FURIPS2 pero FURIPS1 no tiene codigo CUPS de hospitalizacion (campo 38) ni CUPS quirurgico principal (campo 40).",
                           sugerencia="Registra el codigo CUPS del servicio principal en F1[38] o F1[40].")
@@ -1044,7 +1044,7 @@ class PlanoValidator:
                     num_fila_f1, fila_f1 = f1_por_factura[factura]
                     cups_f1 = get_campo(fila_f1, 37)
                     if not cups_f1:
-                        self._add("G08", "CAMAS_CUPS", "WARN", "2108",
+                        self._add("G08", "CAMAS_CUPS", "ADVERTENCIA", "2108",
                                   factura=factura, campo="CUPS Hosp.",
                                   mensaje=f"FURIPS2 menciona cama/habitacion pero F1[38] (CUPS hospitalizacion) esta vacio.",
                                   sugerencia="Registra el CUPS correspondiente en F1[38] (ej: 10A001, 10A002, 10A003, 10A004).")
@@ -1055,7 +1055,7 @@ class PlanoValidator:
     # ═══════════════════════════════════════════════════════════════
 
     def _validar_contra_pdfs(self, filas_f2: List[List[str]], invoice_dir: str,
-                              max_pdfs: int = 10):
+                              max_pdfs: int = 99999):
         """Compara items de facturas PDF contra lineas de FURIPS2 usando OCR."""
         if not invoice_dir or not os.path.isdir(invoice_dir):
             return
@@ -1075,7 +1075,7 @@ class PlanoValidator:
             from services.ocr_service import extraer_datos_factura_vision
             _OCR_DISPONIBLE = True
         except Exception:
-            self.log("[VALIDADOR] OCR Vision no disponible, omitiendo verificacion PDF.", "WARN")
+            self.log("[VALIDADOR] OCR Vision no disponible, omitiendo verificacion PDF.", "ADVERTENCIA")
             return
 
         procesados = 0
@@ -1101,7 +1101,7 @@ class PlanoValidator:
                     datos_ocr = extraer_datos_factura_vision(ruta_pdf)
                     ocr_cache[ruta_pdf] = datos_ocr
                 except Exception as e:
-                    self.log(f"[VALIDADOR] Error OCR en {os.path.basename(ruta_pdf)}: {e}", "WARN")
+                    self.log(f"[VALIDADOR] Error OCR en {os.path.basename(ruta_pdf)}: {e}", "ADVERTENCIA")
                     continue
 
             if "error" in datos_ocr:
@@ -1112,7 +1112,7 @@ class PlanoValidator:
             if num_factura_ocr and num_factura_ocr != factura.upper():
                 # Buscar si el numero del PDF corresponde a OTRA factura en F2
                 if num_factura_ocr in f2_por_factura:
-                    self._add("I01", "PDF_OCR", "WARN", "2108",
+                    self._add("I01", "PDF_OCR", "ADVERTENCIA", "2108",
                               factura=factura,
                               valor_actual=factura,
                               valor_esperado=num_factura_ocr,
@@ -1129,7 +1129,7 @@ class PlanoValidator:
             # ─── R061/R062: Comparar items ────────────────────────
             items_ocr = datos_ocr.get("TABLA_DE_ITEMS", []) or []
             if not items_ocr:
-                self._add("I02", "PDF_OCR", "WARN", "2108",
+                self._add("I02", "PDF_OCR", "ADVERTENCIA", "2108",
                           factura=factura,
                           mensaje=f"PDF '{os.path.basename(ruta_pdf)}' no tiene items detectables por OCR.",
                           sugerencia="Verifica que la factura sea legible y contenga tabla de items.")
@@ -1187,7 +1187,7 @@ class PlanoValidator:
                               mensaje=f"Solo {items_con_match} de {len(items_ocr)} items del PDF tienen correspondencia en FURIPS2 ({pct_sin_match}% sin match).",
                               sugerencia="Verifica que todos los items facturados esten registrados en FURIPS2.")
                 elif items_sin_match > 0:
-                    self._add("I03", "PDF_OCR", "WARN", "2108",
+                    self._add("I03", "PDF_OCR", "ADVERTENCIA", "2108",
                               factura=factura,
                               valor_actual=f"{items_con_match}/{len(items_ocr)} coinciden",
                               mensaje=f"{items_sin_match} de {len(items_ocr)} items del PDF no se encontraron en FURIPS2.",
@@ -1204,7 +1204,7 @@ class PlanoValidator:
                               mensaje=f"Diferencia de valores >20%: FURIPS2={total_f2:,} vs PDF={total_ocr:,} ({diff_pct:.0f}%).",
                               sugerencia="Verifica los valores facturados contra la factura fisica.")
                 elif diff_pct > 5:
-                    self._add("I04", "PDF_OCR", "WARN", "2108",
+                    self._add("I04", "PDF_OCR", "ADVERTENCIA", "2108",
                               factura=factura,
                               valor_actual=f"F2={total_f2:,}",
                               valor_esperado=f"PDF={total_ocr:,}",
@@ -1228,7 +1228,7 @@ class PlanoValidator:
 
         self.log(f"--- Iniciando Validación Pre-Envío Job {job_id} ---")
         self.findings = []
-        self._counts = {"passed": 0, "warnings": 0, "errors": 0}
+        self._counts = {"passed": 0, "advertencias": 0, "errors": 0}
         self._ia_llamadas = 0
 
         # Validar nombres de archivo
@@ -1334,11 +1334,11 @@ class PlanoValidator:
         for f in self.findings:
             factura = f.get("factura") or "GLOBAL"
             if factura not in por_factura:
-                por_factura[factura] = {"errors": 0, "warnings": 0, "findings": []}
+                por_factura[factura] = {"errors": 0, "advertencias": 0, "findings": []}
             if f["severity"] == "ERROR":
                 por_factura[factura]["errors"] += 1
-            elif f["severity"] == "WARN":
-                por_factura[factura]["warnings"] += 1
+            elif f["severity"] == "ADVERTENCIA":
+                por_factura[factura]["advertencias"] += 1
             por_factura[factura]["findings"].append(f)
 
         return {
@@ -1347,7 +1347,7 @@ class PlanoValidator:
             "error": error,
             "total_rules_executed": len(self.findings),
             "passed": self._counts["passed"],
-            "warnings": self._counts["warnings"],
+            "advertencias": self._counts["advertencias"],
             "errors": self._counts["errors"],
             "findings": self.findings,
             "resumen_por_factura": por_factura,

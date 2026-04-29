@@ -369,6 +369,7 @@
         <p class="text-xs text-slate-600 mt-1">.txt</p>
       </div>
       <input id="file-val-furips1" type="file" accept=".txt" class="hidden" onchange="onFileSelectedVal(this, 'dz-val-furips1', 'label-val-furips1')"/>
+      <button onclick="clearValFile('file-val-furips1', 'dz-val-furips1', 'label-val-furips1', 'furips1')" class="mt-2 text-xs text-slate-500 hover:text-red-400 transition-all">✕ Quitar FURIPS1</button>
     </div>
 
     <!-- FURIPS 2 VAL -->
@@ -388,6 +389,7 @@
         <p class="text-xs text-slate-600 mt-1">.txt</p>
       </div>
       <input id="file-val-furips2" type="file" accept=".txt" class="hidden" onchange="onFileSelectedVal(this, 'dz-val-furips2', 'label-val-furips2')"/>
+      <button onclick="clearValFile('file-val-furips2', 'dz-val-furips2', 'label-val-furips2', 'furips2')" class="mt-2 text-xs text-slate-500 hover:text-red-400 transition-all">✕ Quitar FURIPS2</button>
     </div>
 
     <!-- FACTURAS PDF VAL -->
@@ -407,6 +409,7 @@
         <p class="text-xs text-slate-600 mt-1">.pdf</p>
       </div>
       <input id="file-val-pdf" type="file" accept=".pdf" multiple class="hidden" onchange="onFileSelectedVal(this, 'dz-val-pdf', 'label-val-pdf')"/>
+      <button onclick="clearValFile('file-val-pdf', 'dz-val-pdf', 'label-val-pdf', 'pdf')" class="mt-2 text-xs text-slate-500 hover:text-red-400 transition-all">✕ Quitar PDFs</button>
     </div>
   </div>
 
@@ -987,6 +990,17 @@
     }
   }
 
+  function clearValFile(inputId, dzId, labelId, key) {
+    const input = document.getElementById(inputId);
+    if (input) input.value = '';
+    const dz = document.getElementById(dzId);
+    if (dz) dz.classList.remove('has-file', 'dragover');
+    const lbl = document.getElementById(labelId);
+    if (lbl) { lbl.textContent = 'Arrastra o haz clic'; lbl.className = 'text-xs text-slate-500'; }
+    valUploaded[key] = false;
+    resetearBtnValidador();
+  }
+
   function onFileSelectedVal(input, dzId, labelId) {
     if (!input.files.length) return;
     const dz = document.getElementById(dzId);
@@ -1112,7 +1126,7 @@
     tbody.innerHTML = '';
     const findings = result.findings || [];
     for (const f of findings.slice(0, 100)) {
-      const sevColor = f.severity === 'ERROR' ? 'text-red-400 bg-red-500/10' : (f.severity === 'WARN' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400 bg-slate-500/10');
+      const sevColor = f.severity === 'ERROR' ? 'text-red-400 bg-red-500/10' : (f.severity === 'ADVERTENCIA' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400 bg-slate-500/10');
       tbody.innerHTML += '<tr class="border-b border-slate-700/30"><td class="px-3 py-2"><span class="px-2 py-0.5 rounded text-xs font-medium ' + sevColor + '">' + f.severity + '</span></td><td class="px-3 py-2 text-slate-300 font-mono text-xs">' + (f.rule_id || '') + '</td><td class="px-3 py-2 text-slate-400 text-xs">' + (f.factura || '-') + '</td><td class="px-3 py-2 text-slate-500 text-xs">' + (f.linea || '-') + '</td><td class="px-3 py-2 text-slate-400 text-xs">' + (f.campo || '-') + '</td><td class="px-3 py-2 text-slate-300 text-xs">' + (f.mensaje || '').substring(0, 150) + '</td></tr>';
     }
     if (findings.length > 100) {
