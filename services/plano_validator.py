@@ -20,6 +20,72 @@ from services.parser import parsear_furips, get_campo
 from schemas import furips1_schema as f1
 from schemas import furips2_schema as f2
 
+# ─── Imports para Fase 2 ────────────────────────────────────────
+try:
+    from database.db_connector import (
+        obtener_datos_honorario, obtener_codigos_grupo,
+        buscar_renombre, obtener_tarifa,
+    )
+    _DB_DISPONIBLE = True
+except Exception:
+    _DB_DISPONIBLE = False
+
+# Patrones de tipo de servicio (desde glosa_tipo_servicio_processor)
+_TYPE1_PATTERNS = [
+    r"AMPOLLA", r"TABLETA", r"CAPSULA", r"JARABE", r"SUSPENSION",
+    r"INYECTABLE", r"VIAL", r"HEPARINA", r"MEROPENEM", r"CEFTRIAXONA",
+    r"DEXAMETASONA", r"CLINDAMICINA", r"VANCOMICINA", r"PARACETAMOL",
+    r"TRAMADOL", r"ALCOHOL", r"ONDANSETRON", r"OMEPRAZOL", r"DIPIRONA",
+    r"CEFAZOLINA", r"NAPROXENO", r"PREGABALINA", r"TAPENTADOL",
+    r"LORAZEPAM", r"QUETIAPINA", r"NOREPINEFRINA", r"VASOPRESINA",
+    r"MIDAZOLAM", r"FENTANYL", r"ACIDO TRANEXAMICO", r"SULBACTAM",
+    r"RINGER", r"CLORURO DE SODIO", r"TOXOIDE TETANICO",
+    r"DEXMEDETOMIDINA", r"POTASIO CLORURO", r"LIDOCAINA", r"RIFAMICINA",
+    r"XENETIX",
+]
+_TYPE3_PATTERNS = [r"TRANSPORTE PRIMARIO", r"AMBULANCIA BASICA", r"TRASLADO PRIMARIO"]
+_TYPE4_PATTERNS = [r"INTERINSTITUCION", r"TRANSPORTE SECUNDARIO", r"TRASLADO DE AMBULANCIA", r"AMBULANCIA MEDICALIZADA"]
+_TYPE5_PATTERNS = [
+    r"NUTRICION ENTERAL", r"NUTRICION PARENTERAL", r"FORMULA MAGISTRAL",
+    r"FORMULA PEDIATRICA", r"BOLSA DE NUTRICION", r"SUPLEMENTO NUTRICIONAL",
+    r"ALIMENTO PARA PROPOSITOS MEDICOS", r"PIVOT", r"NUTRICION",
+]
+_TYPE7_TRUE_PATTERNS = [
+    r"OSTEOSINTESIS", r"HTA NANO", r"TORNILLO", r"PLACA",
+    r"CLAVO", r"PIN", r"KIRSCHNER", r"FIBERWIRE", r"ANCLA",
+    r"ARANDELA", r"TUTOR EXTERNO", r"ALAMBRE", r"CERCLAJE",
+    r"FIJADOR", r"CANULAD", r"PROTESIS DE OSTEOSINTESIS",
+    r"BASTONES? DE HOFFMAN",
+]
+_TYPE6_PATTERNS = [
+    r"AQUACEL", r"APOSITO", r"VENDA", r"SONDA", r"CATETER",
+    r"JERINGA", r"BRACE", r"MULETA", r"BASTON", r"CORSET",
+    r"MEDIA HOMBRE", r"MEDIA CALCETIN", r"MUNEQUERA", r"ORTESIS",
+    r"FERULA", r"DRENAJE", r"BOLSA DE COLOSTOMIA", r"STENT",
+    r"FILTRO", r"MALLA", r"GASA", r"COMPRESA", r"ESPUMA",
+    r"HIDROFIBRA", r"YELCO", r"MACROGOTEO", r"LLAVE DE TRES VIAS",
+    r"CONECTOR CLAVE", r"CANULA", r"SONDA NASOGASTRICA", r"CYSTOFLO",
+    r"CUELLO RIGIDO", r"FILADELFIA", r"AMBU", r"TUBO ENDOTRAQUEAL",
+    r"SUJETADOR DE TUBO", r"SONDA DE SUCCION", r"PELICULA TRANSPARENTE",
+    r"AGUJA HIPODERMICA", r"AGUJA ESPINAL", r"GUIA DE ENTUBACION",
+    r"ZAPATO PARA YESO", r"PLEUROVAC", r"EQUIPO BOMBA",
+    r"EXTENSION DE ANESTESIA", r"TUBO TRAMPA", r"INCENTIVO RESPIRATORIO",
+    r"MATRIZ OSEA DESMINERALIZADA", r"TROCAR", r"BALON CIFOPLASTIA",
+    r"CEMENTO VERTEBROPLASTIA", r"KIT DE HERRAMIENTAS", r"CABESTRILLO",
+    r"CAMINADOR", r"SILLA DE RUEDAS", r"SISTEMA DE FIJAC",
+    r"MENISCAL", r"SISTEMA DE GESTION DE FLUIDOS",
+    r"SISTEMA DE GASTION DE FLUIDOS", r"SUPER SUTURA",
+]
+_TYPE2_PATTERNS = [
+    r"CURACION", r"RADIOGRAFIA", r"TOMOGRAFIA", r"RESONANCIA",
+    r"ECOGRAFIA", r"CONSULTA", r"TERAPIA", r"CIRUGIA", r"GLUCOMETRIA",
+    r"ELECTROCARDIOGRAMA", r"PORTATILES", r"HABITACION",
+    r"SALA ESPECIAL", r"SUERO ORINA Y OTROS", r"CUADRO HEMATICO",
+]
+_TYPE8_PATTERNS = [r"NO INCLUIDO EN EL MANUAL TARIFARIO", r"NO INCLUIDO EN EL MANUAL", r"NO PBS", r"NO POS"]
+# Códigos que son componentes, no padres quirúrgicos
+COMPONENT_PARENT_CODES = {"39201", "39202", "39121", "39111", "39304", "39108"}
+
 # ─── Catálogos Circular 022 ──────────────────────────────────────────
 
 CATALOGO_RGO = {"0", "1", "6", ""}
@@ -84,7 +150,7 @@ class ValidationResult:
 # ─── Motor Principal ──────────────────────────────────────────────────
 
 class PlanoValidator:
-    """Validador determinístico de planos FURIPS (sin IA, sin BD)."""
+    """Validador determinístico de planos FURIPS (Fase 1+2: BD para bloques, patrones para tipos)."""
 
     def __init__(self, logger_cb: Optional[Callable] = None):
         self.logger_cb = logger_cb
@@ -544,6 +610,209 @@ class PlanoValidator:
                     pass
 
     # ═══════════════════════════════════════════════════════════════
+    # CATEGORÍA D: Bloques Quirúrgicos (Glosa 2108 preventiva)
+    # ═══════════════════════════════════════════════════════════════
+
+    def _validar_bloques_quirurgicos(self, filas_f2: List[List[str]]):
+        """Valida estructura de bloques quirurgicos: padre SOAT, honorarios, grupo."""
+        # Agrupar lineas por factura
+        por_factura: Dict[str, List[tuple]] = {}
+        for num_fila, fila in enumerate(filas_f2, start=1):
+            factura = get_campo(fila, f2.IDX_FACTURA)
+            tipo = get_campo(fila, f2.IDX_TIPO)
+            if tipo == "2" and factura:
+                por_factura.setdefault(factura, []).append((num_fila, fila))
+
+        for factura, lineas in por_factura.items():
+            padres = []
+            hijos = []
+            for num_fila, fila in lineas:
+                codigo = get_campo(fila, f2.IDX_CODIGO)
+                descripcion = get_campo(fila, f2.IDX_DESCRIPCION).upper()
+                cantidad = self._safe_int(get_campo(fila, f2.IDX_CANTIDAD))
+                vlr_total = self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL))
+                vlr_reclam = self._safe_int(get_campo(fila, f2.IDX_VLR_RECLAM))
+
+                # D01: Detectar linea padre (tipo=2, cant=0, valores=0)
+                es_padre = (cantidad == 0 and vlr_total == 0 and vlr_reclam == 0)
+
+                if es_padre:
+                    padres.append((num_fila, fila, codigo, descripcion))
+                else:
+                    hijos.append((num_fila, fila, codigo, descripcion))
+
+            # D03: Verificar que el padre no sea 39XXX
+            for num_fila, fila, codigo, descripcion in padres:
+                if re.fullmatch(r"39\d{3}", codigo):
+                    self._add("D03", "BLOQUE_QUIRURGICO", "ERROR", "2108",
+                              factura=factura, linea=num_fila, campo="Codigo Padre",
+                              valor_actual=codigo,
+                              mensaje=f"El codigo {codigo} parece un honorario (39XXX), no un padre SOAT.",
+                              sugerencia="El codigo padre SOAT nunca empieza por 39.")
+
+                # D07: Verificar en BD que el codigo sea un SOAT valido
+                if _DB_DISPONIBLE and codigo:
+                    try:
+                        datos = obtener_datos_honorario(codigo)
+                        if not datos:
+                            self._add("D07", "BLOQUE_QUIRURGICO", "WARN", "2108",
+                                      factura=factura, linea=num_fila, campo="Codigo Padre",
+                                      valor_actual=codigo,
+                                      mensaje=f"Codigo {codigo} no encontrado en la BD de honorarios.",
+                                      sugerencia="Verifica que sea un codigo SOAT valido.")
+                    except Exception:
+                        pass
+
+            # D02: Padres sin HONORARIOS CIRUJANO
+            if padres:
+                for num_fila_p, fila_p, cod_p, desc_p in padres:
+                    tiene_cirujano = False
+                    for num_fila_h, fila_h, cod_h, desc_h in hijos:
+                        if "HONORARIOS CIRUJANO" in desc_h and cod_p in desc_h:
+                            tiene_cirujano = True
+                            # D04: Verificar que honorario sea 39XXX
+                            if not re.fullmatch(r"39\d{3}", cod_h):
+                                self._add("D04", "BLOQUE_QUIRURGICO", "WARN", "2108",
+                                          factura=factura, linea=num_fila_h, campo="Honorario",
+                                          valor_actual=cod_h,
+                                          mensaje=f"Honorario cirujano {cod_h} no es formato 39XXX.",
+                                          sugerencia="Los honorarios de cirujano deben empezar por 39.")
+                            break
+                    if not tiene_cirujano:
+                        self._add("D02", "BLOQUE_QUIRURGICO", "ERROR", "2108",
+                                  factura=factura, linea=num_fila_p, campo="HONORARIOS CIRUJANO",
+                                  valor_actual=cod_p,
+                                  mensaje=f"El padre SOAT {cod_p} no tiene linea HONORARIOS CIRUJANO.",
+                                  sugerencia="Agrega una linea con codigo 39XXX y descripcion '{codigo} HONORARIOS CIRUJANO'.")
+
+            # D05+D06: Validar grupo quirurgico si BD disponible
+            if _DB_DISPONIBLE and padres and hijos:
+                for num_fila_p, fila_p, cod_p, desc_p in padres:
+                    try:
+                        datos = obtener_datos_honorario(cod_p)
+                        if datos:
+                            grupo = str(datos.get("grupo_quirurgico") or "").strip()
+                            if grupo:
+                                codigos_grupo = obtener_codigos_grupo(grupo)
+                                # Verificar que los hijos pertenezcan al grupo
+                                for num_fila_h, fila_h, cod_h, desc_h in hijos:
+                                    if cod_h in codigos_grupo:
+                                        continue  # OK
+                                    # Verificar si es renombre
+                                    renombre = buscar_renombre(cod_h)
+                                    if renombre and renombre.get("tipo") in {"esp", "ane", "ayu", "sal", "mat"}:
+                                        continue  # OK, es un componente valido
+                                    # Si no esta en grupo ni es renombre, podria ser huerfano
+                                    if "HONORARIOS" in desc_h or "DERECHOS DE SALA" in desc_h or "MATERIALES" in desc_h:
+                                        self._add("D06", "BLOQUE_QUIRURGICO", "WARN", "2108",
+                                                  factura=factura, linea=num_fila_h, campo="Componente",
+                                                  valor_actual=cod_h,
+                                                  mensaje=f"Componente {cod_h} no pertenece al grupo {grupo} del padre {cod_p}.",
+                                                  sugerencia="Verifica que el codigo corresponda al grupo quirurgico correcto.")
+                    except Exception:
+                        pass
+
+            # Sin padres pero con procedimientos tipo 2: solo marcar si es SOAT conocido
+            if not padres and hijos:
+                for num_fila_h, fila_h, cod_h, desc_h in hijos:
+                    if re.fullmatch(r"39\d{3}", cod_h):
+                        continue  # es honorario, no padre
+                    # Solo marcar si esta en BD de honorarios (es un SOAT real)
+                    es_soat = False
+                    if _DB_DISPONIBLE:
+                        try:
+                            datos = obtener_datos_honorario(cod_h)
+                            if datos:
+                                es_soat = True
+                        except Exception:
+                            pass
+                    if es_soat:
+                        self._add("D01", "BLOQUE_QUIRURGICO", "ERROR", "2108",
+                                  factura=factura, linea=num_fila_h, campo="Padre SOAT",
+                                  valor_actual=cod_h,
+                                  mensaje=f"Procedimiento SOAT {cod_h} sin linea padre (cant=0, valores=0).",
+                                  sugerencia=f"Agrega una linea con tipo=2, codigo={cod_h}, cant=0, vtf=0, vtr=0.")
+
+    # ═══════════════════════════════════════════════════════════════
+    # CATEGORÍA E: Tipo de Servicio (Glosa 2110/2108 no-proc)
+    # ═══════════════════════════════════════════════════════════════
+
+    def _inferir_tipo_esperado(self, descripcion: str, codigo: str) -> Optional[str]:
+        """Infiera el tipo de servicio correcto basado en patrones de descripcion."""
+        desc = descripcion.upper()
+        if self._has_any(desc, _TYPE4_PATTERNS):
+            return "4"
+        if self._has_any(desc, _TYPE3_PATTERNS):
+            return "3"
+        if self._has_any(desc, _TYPE5_PATTERNS):
+            return "5"
+        if self._has_any(desc, _TYPE6_PATTERNS):
+            return "6"
+        if self._has_any(desc, _TYPE7_TRUE_PATTERNS):
+            return "7"
+        if self._has_any(desc, _TYPE1_PATTERNS):
+            return "1"
+        if self._has_any(desc, _TYPE2_PATTERNS):
+            return "2"
+        if self._has_any(desc, _TYPE8_PATTERNS):
+            return "8"
+        # Si el codigo empieza por 39, probablemente es tipo 2 (procedimiento)
+        if re.fullmatch(r"39\d{3}", codigo):
+            return "2"
+        return None
+
+    def _has_any(self, text: str, patterns: List[str]) -> bool:
+        return any(re.search(pattern, text) for pattern in patterns)
+
+    def _validar_tipos_servicio(self, filas_f2: List[List[str]]):
+        """Valida que el tipo de servicio corresponda a la descripcion/codigo."""
+        for num_fila, fila in enumerate(filas_f2, start=1):
+            factura = get_campo(fila, f2.IDX_FACTURA)
+            tipo_actual = get_campo(fila, f2.IDX_TIPO)
+            codigo = get_campo(fila, f2.IDX_CODIGO)
+            descripcion = get_campo(fila, f2.IDX_DESCRIPCION)
+
+            if not tipo_actual:
+                continue
+
+            tipo_esperado = self._inferir_tipo_esperado(descripcion, codigo)
+            if tipo_esperado and tipo_esperado != tipo_actual:
+                confianza = "alta"
+                # Determinar severidad segun que tan claro es el patron
+                if tipo_actual == "2" and tipo_esperado in {"1", "6", "7"}:
+                    severidad = "ERROR"  # Medicamento/dispositivo/osteosintesis como procedimiento es grave
+                elif tipo_actual == "1" and tipo_esperado == "7":
+                    severidad = "ERROR"  # Osteosintesis como medicamento es grave
+                elif tipo_actual == "6" and tipo_esperado == "7":
+                    severidad = "ERROR"  # Osteosintesis como dispositivo es grave
+                elif tipo_esperado in {"3", "4", "5"} and tipo_actual not in {"3", "4", "5"}:
+                    severidad = "ERROR"  # Transporte/nutricion mal clasificado
+                else:
+                    severidad = "WARN"
+
+                nombres_tipo = {"1": "Medicamentos", "2": "Procedimientos", "3": "Transporte Primario",
+                                "4": "Transporte Secundario", "5": "Insumos", "6": "Dispositivos Medicos",
+                                "7": "Material de Osteosintesis", "8": "No incluido en Manual"}
+                self._add("E01", "TIPO_SERVICIO", severidad, "2110",
+                          factura=factura, linea=num_fila, campo="Tipo Servicio",
+                          valor_actual=f"{tipo_actual} ({nombres_tipo.get(tipo_actual, '?')})",
+                          valor_esperado=f"{tipo_esperado} ({nombres_tipo.get(tipo_esperado, '?')})",
+                          mensaje=f"Tipo servicio {tipo_actual} parece incorrecto. "
+                                  f"Por descripcion deberia ser tipo {tipo_esperado}.",
+                          sugerencia=f"Cambia el tipo de {tipo_actual} a {tipo_esperado}.")
+
+            # E08: Sin certeza pero patrones sugieren duda
+            elif not tipo_esperado and codigo:
+                # Verificar codigos que normalmente son procedimientos pero tienen tipo raro
+                if re.fullmatch(r"\d{5}", codigo) and not re.fullmatch(r"39\d{3}", codigo):
+                    if tipo_actual in {"1", "6", "7"}:
+                        self._add("E08", "TIPO_SERVICIO", "WARN", "2110",
+                                  factura=factura, linea=num_fila, campo="Tipo Servicio",
+                                  valor_actual=tipo_actual,
+                                  mensaje=f"Codigo {codigo} parece un procedimiento (5 digitos) pero tipo={tipo_actual}.",
+                                  sugerencia="Verifica que el tipo de servicio sea correcto para este codigo.")
+
+    # ═══════════════════════════════════════════════════════════════
     # Orquestador
     # ═══════════════════════════════════════════════════════════════
 
@@ -616,6 +885,21 @@ class PlanoValidator:
             self.log("[VALIDADOR] Fechas validadas.")
         except Exception as e:
             self.log(f"[VALIDADOR] Error validando fechas: {e}", "ERROR")
+            self.log(traceback.format_exc(), "DEBUG")
+
+        # ─── Fase 2: Bloques Quirurgicos y Tipos de Servicio ──────
+        try:
+            self._validar_bloques_quirurgicos(filas_f2)
+            self.log("[VALIDADOR] Bloques quirurgicos validados.")
+        except Exception as e:
+            self.log(f"[VALIDADOR] Error en bloques quirurgicos: {e}", "ERROR")
+            self.log(traceback.format_exc(), "DEBUG")
+
+        try:
+            self._validar_tipos_servicio(filas_f2)
+            self.log("[VALIDADOR] Tipos de servicio validados.")
+        except Exception as e:
+            self.log(f"[VALIDADOR] Error en tipos de servicio: {e}", "ERROR")
             self.log(traceback.format_exc(), "DEBUG")
 
         return self._build_result(job_id, time.perf_counter() - inicio)
