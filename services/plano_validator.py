@@ -86,6 +86,28 @@ _TYPE8_PATTERNS = [r"NO INCLUIDO EN EL MANUAL TARIFARIO", r"NO INCLUIDO EN EL MA
 # Códigos que son componentes, no padres quirúrgicos
 COMPONENT_PARENT_CODES = {"39201", "39202", "39121", "39111", "39304", "39108"}
 
+# ─── Mapeo Camas -> CUPS (Fase 3) ────────────────────────────────
+MAPA_CAMAS_A_CUPS = {
+    "38525": {"cups": "10A001", "desc": "INTERNACION COMPLEJIDAD ALTA HABITACION UNIPERSONAL (INCLUYE AISLAMIENTO)"},
+    "38132": {"cups": "10A002", "desc": "INTERNACION COMPLEJIDAD ALTA HABITACION BIPERSONAL"},
+    "38133": {"cups": "10A003", "desc": "INTERNACION COMPLEJIDAD ALTA TRES CAMAS"},
+    "38134": {"cups": "10A004", "desc": "INTERNACION COMPLEJIDAD ALTA CUATRO O MAS CAMAS"},
+}
+
+# Keywords de conductor/pasajero para campo 102
+KEYWORDS_CONDUCTOR = [
+    "CONDUCTOR", "CONDUC", "CONDUCIENDO", "MANEJANDO",
+    "PILOTO", "AL VOLANTE", "AL MANDO",
+]
+KEYWORDS_PASajero = [
+    "OCUPANTE", "PASAJERO", "ACOMPANANTE", "COPILOTO",
+    "PARRILLERO", "PASAJERA",
+]
+KEYWORDS_PEATON = [
+    "PEATON", "PEATONA", "ATROPELLADO", "ARROLLADO",
+    "ARROLLADA", "ATROPELLADA",
+]
+
 # ─── Catálogos Circular 022 ──────────────────────────────────────────
 
 CATALOGO_RGO = {"0", "1", "6", ""}
@@ -156,6 +178,7 @@ class PlanoValidator:
         self.logger_cb = logger_cb
         self.findings: List[Dict] = []
         self._counts = {"passed": 0, "warnings": 0, "errors": 0}
+        self._ia_llamadas = 0
 
     def log(self, msg: str, nivel: str = "INFO"):
         if self.logger_cb:
@@ -813,6 +836,218 @@ class PlanoValidator:
                                   sugerencia="Verifica que el tipo de servicio sea correcto para este codigo.")
 
     # ═══════════════════════════════════════════════════════════════
+    # CATEGORÍA G: Reglas Especiales (IA campo 102, CUPS, Camas)
+    # ═══════════════════════════════════════════════════════════════
+
+    def _analizar_campo_102(self, texto: str) -> Dict[str, Any]:
+        """Analiza el campo 102 (descripcion del evento) con IA o keywords."""
+        resultado = {
+            "es_conductor": False,
+            "es_ocupante": False,
+            "es_peaton": False,
+            "menciona_vehiculo": False,
+            "placa_detectada": "",
+            "confianza": "deterministica",
+        }
+        if not texto:
+            return resultado
+
+        texto_upper = texto.upper()
+
+        # Deteccion por keywords
+        resultado["es_conductor"] = any(kw in texto_upper for kw in KEYWORDS_CONDUCTOR)
+        resultado["es_ocupante"] = any(kw in texto_upper for kw in KEYWORDS_PASajero)
+        resultado["es_peaton"] = any(kw in texto_upper for kw in KEYWORDS_PEATON)
+
+        # Detectar placa en el texto (formato colombiano: 3 letras + 3 digitos)
+        match_placa = re.search(r"\b([A-Z]{3}\d{2,3}[A-Z]?)\b", texto_upper)
+        if match_placa:
+            resultado["placa_detectada"] = match_placa.group(1)
+            resultado["menciona_vehiculo"] = True
+
+        if any(kw in texto_upper for kw in ["MOTO", "VEHICULO", "CARRO", "PLACA", "AUTOMOVIL", "CAMIONETA", "BUS"]):
+            resultado["menciona_vehiculo"] = True
+
+        # IA solo para casos ambiguos (max 20 llamadas por validacion)
+        if not hasattr(self, '_ia_llamadas'):
+            self._ia_llamadas = 0
+        ambiguo = (
+            (resultado['es_conductor'] and resultado['es_peaton']) or
+            (resultado['es_ocupante'] and resultado['es_conductor']) or
+            (not resultado['es_conductor'] and not resultado['es_peaton'] and not resultado['es_ocupante']
+             and resultado['menciona_vehiculo'])
+        )
+        if ambiguo and self._ia_llamadas < 20:
+            try:
+                from services.ai_extractor import _get_client
+                import config as cfg
+                if cfg.OPENAI_API_KEY:
+                    self._ia_llamadas += 1
+                    cliente = _get_client()
+                    prompt = (
+                        "Analiza este texto de descripcion de evento FURIPS y determina el rol "
+                        "de la victima en el accidente de transito. Responde SOLO con JSON:\n"
+                        '{"rol": "conductor|ocupante|peaton|otro", "menciona_placa": true|false, '
+                        '"placa": "XXX000" o null, "hay_vehiculo": true|false, '
+                        '"confianza": "alta|media|baja"}\n\n'
+                        f"TEXTO: {texto[:800]}"
+                    )
+                    response = cliente.chat.completions.create(
+                        model=cfg.OPENAI_MODEL,
+                        messages=[{"role": "user", "content": prompt}],
+                        response_format={"type": "json_object"},
+                        temperature=0.0,
+                        max_completion_tokens=150,
+                    )
+                    import json
+                    ia_result = json.loads(response.choices[0].message.content)
+                    rol_ia = str(ia_result.get("rol") or "").lower()
+                    resultado["es_conductor"] = resultado["es_conductor"] or (rol_ia == "conductor")
+                    resultado["es_ocupante"] = resultado["es_ocupante"] or (rol_ia == "ocupante")
+                    resultado["es_peaton"] = resultado["es_peaton"] or (rol_ia == "peaton")
+                    if ia_result.get("placa"):
+                        resultado["placa_detectada"] = str(ia_result.get("placa") or "")
+                    resultado["menciona_vehiculo"] = resultado["menciona_vehiculo"] or bool(ia_result.get("hay_vehiculo"))
+                    resultado["confianza"] = str(ia_result.get("confianza", "media"))
+            except Exception:
+                pass  # IA no disponible, usar solo keywords
+
+        return resultado
+
+    def _validar_reglas_especiales(self, filas_f1: List[List[str]], filas_f2: List[List[str]]):
+        """Ejecuta validaciones especiales: IA campo 102, CUPS, camas->CUPS."""
+
+        # Construir indice de facturas F1 para busqueda rapida
+        f1_por_factura = {}
+        for num_fila, fila in enumerate(filas_f1, start=1):
+            factura = get_campo(fila, f1.IDX_FACTURA)
+            if factura:
+                f1_por_factura[factura] = (num_fila, fila)
+
+        # ─── G01/G02: IA en campo 102 ────────────────────────────
+        for num_fila, fila in enumerate(filas_f1, start=1):
+            factura = get_campo(fila, f1.IDX_FACTURA)
+            desc_evento = get_campo(fila, 101)  # Campo 102
+
+            if not desc_evento:
+                continue
+
+            analisis = self._analizar_campo_102(desc_evento)
+
+            if analisis["es_conductor"]:
+                # G01: Verificar que campos de conductor esten llenos
+                conductor_vacio = []
+                for idx, nombre in [(53, "Ape1 Conductor"), (55, "Nom1 Conductor"),
+                                     (57, "TipoDoc Conductor"), (58, "NumDoc Conductor")]:
+                    if not get_campo(fila, idx):
+                        conductor_vacio.append(nombre)
+                if conductor_vacio:
+                    self._add("G01", "CAMPO_102", "ERROR", "2103",
+                              factura=factura, linea=num_fila, campo="Conductor",
+                              mensaje=f"Campo 102 menciona 'conductor' pero faltan: {', '.join(conductor_vacio)}.",
+                              sugerencia="Completa los datos del conductor (campos 54-63).")
+
+                # G02: Verificar coherencia con estado aseguramiento
+                est_aseg = get_campo(fila, 27)
+                placa_f1 = get_campo(fila, 29)
+                placa_102 = analisis.get("placa_detectada", "")
+                if placa_102 and placa_f1 and placa_102.upper() != placa_f1.upper():
+                    self._add("G02", "CAMPO_102", "WARN", "2103",
+                              factura=factura, linea=num_fila, campo="Placa",
+                              valor_actual=f"F1={placa_f1}",
+                              valor_esperado=f"Campo102={placa_102}",
+                              mensaje=f"Placa en campo 102 ({placa_102}) no coincide con F1[30] ({placa_f1}).",
+                              sugerencia="Verifica que la placa del vehiculo sea correcta.")
+                if analisis["menciona_vehiculo"] and not placa_f1 and est_aseg in {"1", "2", "4", "6", "7", "8"}:
+                    self._add("G02", "CAMPO_102", "WARN", "2103",
+                              factura=factura, linea=num_fila, campo="Placa",
+                              mensaje="Campo 102 menciona vehiculo pero F1[30] (placa) esta vacio.",
+                              sugerencia="Registra la placa del vehiculo.")
+
+            elif analisis["es_peaton"]:
+                # Si es peaton, verificar que no haya campos de conductor llenos incorrectamente
+                est_aseg = get_campo(fila, 27)
+                if est_aseg in {"1", "2", "4", "6", "7", "8"}:
+                    self._add("G01", "CAMPO_102", "WARN", "2103",
+                              factura=factura, linea=num_fila, campo="Estado Aseguramiento",
+                              valor_actual=est_aseg,
+                              mensaje="Campo 102 dice 'peaton' pero Estado Aseguramiento indica vehiculo involucrado.",
+                              sugerencia="Para peatones, Estado Aseguramiento debe ser 3 (fantasma) si no se identifica vehiculo.")
+
+        # ─── G03: CUPS faltante ──────────────────────────────────
+        # Verificar si hay procedimientos (tipo=2) en F2 y el CUPS en F1
+        facturas_con_procedimientos = set()
+        for fila in filas_f2:
+            tipo = get_campo(fila, f2.IDX_TIPO)
+            if tipo == "2":
+                factura = get_campo(fila, f2.IDX_FACTURA)
+                if factura:
+                    facturas_con_procedimientos.add(factura)
+
+        for factura in facturas_con_procedimientos:
+            if factura not in f1_por_factura:
+                continue
+            num_fila, fila_f1 = f1_por_factura[factura]
+            cups_hosp = get_campo(fila_f1, 37)  # cod_cups_hospitalizacion
+            cups_ppal = get_campo(fila_f1, 39)  # cod_cups_quirurgico_principal
+
+            if not cups_hosp and not cups_ppal:
+                self._add("G03", "CUPS", "WARN", "2108",
+                          factura=factura, linea=num_fila, campo="CUPS",
+                          mensaje="Hay procedimientos en FURIPS2 pero FURIPS1 no tiene codigo CUPS de hospitalizacion (campo 38) ni CUPS quirurgico principal (campo 40).",
+                          sugerencia="Registra el codigo CUPS del servicio principal en F1[38] o F1[40].")
+
+        # ─── G04-G08: Camas -> CUPS ──────────────────────────────
+        # Buscar codigos de cama en FURIPS2
+        camas_encontradas: Dict[str, set] = {}  # factura -> {codigos_cama}
+
+        for fila in filas_f2:
+            codigo = get_campo(fila, f2.IDX_CODIGO)
+            if codigo in MAPA_CAMAS_A_CUPS:
+                factura = get_campo(fila, f2.IDX_FACTURA)
+                if factura:
+                    camas_encontradas.setdefault(factura, set()).add(codigo)
+
+        for factura, codigos_cama in camas_encontradas.items():
+            if factura not in f1_por_factura:
+                continue
+            num_fila, fila_f1 = f1_por_factura[factura]
+            cups_f1 = get_campo(fila_f1, 37)  # Campo 38: cod_cups_hospitalizacion
+
+            for cod_cama in codigos_cama:
+                info = MAPA_CAMAS_A_CUPS[cod_cama]
+                cups_esperado = info["cups"]
+                desc_esperada = info["desc"]
+
+                if cups_f1 != cups_esperado:
+                    regla_id = f"G0{4 + list(MAPA_CAMAS_A_CUPS.keys()).index(cod_cama)}"
+                    self._add("G04", "CAMAS_CUPS", "ERROR", "2108",
+                              factura=factura, linea=num_fila, campo="CUPS Hosp.",
+                              valor_actual=cups_f1 or "(vacio)",
+                              valor_esperado=cups_esperado,
+                              mensaje=f"Codigo cama {cod_cama} en FURIPS2 requiere CUPS {cups_esperado} ({desc_esperada}) en F1[38], pero esta '{cups_f1 or 'vacio'}'.",
+                              sugerencia=f"Registra {cups_esperado} en F1[38].")
+
+        # Tambien buscar en descripciones de F2 (pueden mencionar camas sin codigo)
+        for fila in filas_f2:
+            descripcion = get_campo(fila, f2.IDX_DESCRIPCION).upper()
+            factura = get_campo(fila, f2.IDX_FACTURA)
+            if not factura or factura not in f1_por_factura:
+                continue
+
+            for cod_cama, info in MAPA_CAMAS_A_CUPS.items():
+                # Si la descripcion menciona "CAMA" y el CUPS no coincide
+                if ("CAMA" in descripcion or "HABITACION" in descripcion or "INTERNACION" in descripcion):
+                    num_fila_f1, fila_f1 = f1_por_factura[factura]
+                    cups_f1 = get_campo(fila_f1, 37)
+                    if not cups_f1:
+                        self._add("G08", "CAMAS_CUPS", "WARN", "2108",
+                                  factura=factura, campo="CUPS Hosp.",
+                                  mensaje=f"FURIPS2 menciona cama/habitacion pero F1[38] (CUPS hospitalizacion) esta vacio.",
+                                  sugerencia="Registra el CUPS correspondiente en F1[38] (ej: 10A001, 10A002, 10A003, 10A004).")
+                        break  # Solo una advertencia por factura
+
+    # ═══════════════════════════════════════════════════════════════
     # Orquestador
     # ═══════════════════════════════════════════════════════════════
 
@@ -827,6 +1062,7 @@ class PlanoValidator:
         self.log(f"--- Iniciando Validación Pre-Envío Job {job_id} ---")
         self.findings = []
         self._counts = {"passed": 0, "warnings": 0, "errors": 0}
+        self._ia_llamadas = 0
 
         # Validar nombres de archivo
         try:
@@ -900,6 +1136,14 @@ class PlanoValidator:
             self.log("[VALIDADOR] Tipos de servicio validados.")
         except Exception as e:
             self.log(f"[VALIDADOR] Error en tipos de servicio: {e}", "ERROR")
+            self.log(traceback.format_exc(), "DEBUG")
+
+        # ─── Fase 3: Reglas Especiales (IA campo 102, CUPS, Camas) ──
+        try:
+            self._validar_reglas_especiales(filas_f1, filas_f2)
+            self.log("[VALIDADOR] Reglas especiales (campo 102, CUPS, camas) validadas.")
+        except Exception as e:
+            self.log(f"[VALIDADOR] Error en reglas especiales: {e}", "ERROR")
             self.log(traceback.format_exc(), "DEBUG")
 
         return self._build_result(job_id, time.perf_counter() - inicio)
