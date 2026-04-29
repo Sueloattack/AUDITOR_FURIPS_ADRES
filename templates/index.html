@@ -82,6 +82,10 @@
     <h2 class="text-3xl font-extrabold bg-gradient-to-r from-blue-400 via-blue-300 to-cyan-400 bg-clip-text text-transparent">
       Sistema de Auditoría Inteligente
     </h2>
+    <div class="flex justify-center gap-2 mt-3">
+      <button id="tab-auditoria-btn" onclick="switchTab('auditoria')" class="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium transition-all">Auditoria</button>
+      <button id="tab-validador-btn" onclick="switchTab('validador')" class="px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all">🔍 Validador Pre-Envio</button>
+    </div>
     <p class="text-slate-400 text-sm max-w-xl mx-auto leading-relaxed">
       Carga los archivos FURIPS y el Excel de glosas. El sistema validará, corregirá y reconstruirá las líneas según la <strong class="text-slate-300">Sección 3.5 del Anexo Técnico ADRES</strong>.
     </p>
@@ -111,6 +115,9 @@
       </div>
     </div>
   </div>
+
+  <!-- ═══ TAB: AUDITORIA ═══ -->
+  <div id="tab-auditoria">
 
   <!-- UPLOAD SECTION -->
   <div id="section-upload" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -327,6 +334,160 @@
       </div>
     </div>
   </div>
+
+  </div><!-- /tab-auditoria -->
+
+  <!-- ═══ TAB: VALIDADOR ═══ -->
+  <div id="tab-validador" class="hidden">
+
+  <div class="text-center space-y-3 py-4">
+    <h3 class="text-2xl font-bold bg-gradient-to-r from-emerald-400 via-green-300 to-teal-400 bg-clip-text text-transparent">
+      🔍 Validador Pre-Envio — Circular 022 ADRES
+    </h3>
+    <p class="text-slate-400 text-sm max-w-xl mx-auto leading-relaxed">
+      Carga tus archivos FURIPS y verifica que cumplan todas las reglas de la Circular 022 antes de enviarlos a ADRES.
+    </p>
+  </div>
+
+  <!-- DROP ZONES VALIDADOR -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+    <!-- FURIPS 1 VAL -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-emerald-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">FURIPS 1</h3>
+          <p class="text-xs text-slate-500">102 columnas • .txt</p>
+        </div>
+      </div>
+      <div id="dz-val-furips1" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-val-furips1').click()" ondragover="dragOver(event,'dz-val-furips1')" ondragleave="dragLeave('dz-val-furips1')" ondrop="dropFile(event,'dz-val-furips1','file-val-furips1')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-val-furips1" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.txt</p>
+      </div>
+      <input id="file-val-furips1" type="file" accept=".txt" class="hidden" onchange="onFileSelectedVal(this, 'dz-val-furips1', 'label-val-furips1')"/>
+    </div>
+
+    <!-- FURIPS 2 VAL -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-teal-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-teal-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">FURIPS 2</h3>
+          <p class="text-xs text-slate-500">9 columnas • .txt</p>
+        </div>
+      </div>
+      <div id="dz-val-furips2" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-val-furips2').click()" ondragover="dragOver(event,'dz-val-furips2')" ondragleave="dragLeave('dz-val-furips2')" ondrop="dropFile(event,'dz-val-furips2','file-val-furips2')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-val-furips2" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.txt</p>
+      </div>
+      <input id="file-val-furips2" type="file" accept=".txt" class="hidden" onchange="onFileSelectedVal(this, 'dz-val-furips2', 'label-val-furips2')"/>
+    </div>
+
+    <!-- FACTURAS PDF VAL -->
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <div class="flex items-center gap-2 mb-1">
+        <div class="w-8 h-8 rounded-lg bg-red-600/20 flex items-center justify-center">
+          <svg class="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-white">Facturas PDF</h3>
+          <p class="text-xs text-slate-500">Opcional • .pdf</p>
+        </div>
+      </div>
+      <div id="dz-val-pdf" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-val-pdf').click()" ondragover="dragOver(event,'dz-val-pdf')" ondragleave="dragLeave('dz-val-pdf')" ondrop="dropFile(event,'dz-val-pdf','file-val-pdf')">
+        <svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p id="label-val-pdf" class="text-xs text-slate-500">Arrastra o haz clic</p>
+        <p class="text-xs text-slate-600 mt-1">.pdf</p>
+      </div>
+      <input id="file-val-pdf" type="file" accept=".pdf" multiple class="hidden" onchange="onFileSelectedVal(this, 'dz-val-pdf', 'label-val-pdf')"/>
+    </div>
+  </div>
+
+  <!-- BOTON VALIDAR -->
+  <div class="flex justify-center mt-6">
+    <button id="btn-validar" onclick="iniciarValidacion()" disabled
+      class="btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 px-8 py-4 rounded-2xl text-white font-bold text-base shadow-xl transition-all" style="background: linear-gradient(135deg, #059669, #047857);">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      Validar Planos
+    </button>
+  </div>
+
+  <!-- CONSOLA VALIDADOR -->
+  <div id="section-val-console" class="hidden fade-in mt-6">
+    <div class="glass rounded-2xl overflow-hidden">
+      <div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="flex gap-1.5">
+            <span class="w-3 h-3 rounded-full bg-red-500/70"></span>
+            <span class="w-3 h-3 rounded-full bg-yellow-500/70"></span>
+            <span class="w-3 h-3 rounded-full bg-green-500/70"></span>
+          </div>
+          <span class="text-xs font-medium text-slate-400 font-mono">Validador Circular 022 — Log en tiempo real</span>
+        </div>
+        <div id="val-console-badge" class="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
+          <span id="val-running-dot" class="w-2 h-2 rounded-full bg-emerald-400 pulse-ring"></span>
+          Validando...
+        </div>
+      </div>
+      <div id="val-console-log" class="console p-5 h-80 overflow-y-auto space-y-0.5"></div>
+    </div>
+  </div>
+
+  <!-- RESULTADOS VALIDADOR -->
+  <div id="section-val-results" class="hidden fade-in mt-6">
+    <div class="glass rounded-2xl p-6 space-y-6">
+      <div class="flex items-center gap-3">
+        <div id="val-result-icon" class="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center">
+          <svg class="w-6 h-6 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        </div>
+        <div>
+          <h3 id="val-result-title" class="text-lg font-bold text-white">Validacion Completada</h3>
+          <p id="val-result-sub" class="text-xs text-slate-400"></p>
+        </div>
+      </div>
+
+      <div id="val-stats-grid" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
+
+      <!-- Findings table -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="text-xs text-slate-400 uppercase bg-slate-800/50">
+            <tr>
+              <th class="px-3 py-2 rounded-tl-lg">Severidad</th>
+              <th class="px-3 py-2">Regla</th>
+              <th class="px-3 py-2">Factura</th>
+              <th class="px-3 py-2">Linea</th>
+              <th class="px-3 py-2">Campo</th>
+              <th class="px-3 py-2 rounded-tr-lg">Mensaje</th>
+            </tr>
+          </thead>
+          <tbody id="val-findings-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="flex flex-wrap gap-3">
+        <button id="btn-dl-val-reporte" onclick="descargarReporteValidacion()"
+          class="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-all shadow-lg">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+          Descargar Reporte Excel
+        </button>
+        <button onclick="resetearValidador()"
+          class="flex items-center gap-2 px-5 py-3 rounded-xl glass hover:bg-slate-700 text-slate-300 font-semibold text-sm transition-all">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          Nueva Validacion
+        </button>
+      </div>
+    </div>
+  </div>
+
+  </div><!-- /tab-validador -->
 
 </main>
 
@@ -799,6 +960,205 @@
     inner.className   = `px-4 py-3 rounded-xl text-sm font-medium shadow-2xl flex items-center gap-2 fade-in glass ${tipo === 'error' ? 'border border-red-500/30 text-red-300' : tipo === 'success' ? 'border border-emerald-500/30 text-emerald-300' : 'text-slate-300'}`;
     el.classList.remove('hidden');
     setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // VALIDADOR DE PLANOS
+  // ═══════════════════════════════════════════════════════════════
+  let valJobId = null;
+  let valSseSource = null;
+  let valUploaded = { furips1: false, furips2: false, pdf: false };
+
+  function switchTab(tab) {
+    const btnAud = document.getElementById('tab-auditoria-btn');
+    const btnVal = document.getElementById('tab-validador-btn');
+    const divAud = document.getElementById('tab-auditoria');
+    const divVal = document.getElementById('tab-validador');
+    if (tab === 'auditoria') {
+      btnAud.className = 'px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium transition-all';
+      btnVal.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
+      divAud.classList.remove('hidden');
+      divVal.classList.add('hidden');
+    } else {
+      btnVal.className = 'px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-medium transition-all';
+      btnAud.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
+      divAud.classList.add('hidden');
+      divVal.classList.remove('hidden');
+    }
+  }
+
+  function onFileSelectedVal(input, dzId, labelId) {
+    if (!input.files.length) return;
+    const dz = document.getElementById(dzId);
+    const lbl = document.getElementById(labelId);
+    dz.classList.add('has-file');
+    if (input.files.length > 1) {
+      lbl.textContent = input.files.length + ' archivos seleccionados';
+    } else {
+      lbl.textContent = input.files[0].name;
+    }
+    lbl.classList.remove('text-slate-500');
+    lbl.classList.add('text-emerald-400', 'font-medium');
+    if (dzId === 'dz-val-furips1') valUploaded.furips1 = true;
+    if (dzId === 'dz-val-furips2') valUploaded.furips2 = true;
+    if (dzId === 'dz-val-pdf') valUploaded.pdf = true;
+    document.getElementById('btn-validar').disabled = !(valUploaded.furips1 && valUploaded.furips2);
+  }
+
+  async function iniciarValidacion() {
+    const btn = document.getElementById('btn-validar');
+    btn.disabled = true;
+    btn.innerHTML = '<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Validando...';
+
+    const formData = new FormData();
+    formData.append('furips1', document.getElementById('file-val-furips1').files[0]);
+    formData.append('furips2', document.getElementById('file-val-furips2').files[0]);
+    const pdfFiles = document.getElementById('file-val-pdf').files;
+    for (let i = 0; i < pdfFiles.length; i++) {
+      formData.append('facturas_pdf', pdfFiles[i]);
+    }
+
+    let uploadRes;
+    try {
+      const res = await fetch('/api/validar', { method: 'POST', body: formData });
+      uploadRes = await res.json();
+    } catch (e) {
+      toast('Error al subir archivos: ' + e.message, 'error');
+      resetearBtnValidador();
+      return;
+    }
+
+    if (!uploadRes.ok) {
+      toast(uploadRes.error || 'Error al iniciar validacion', 'error');
+      resetearBtnValidador();
+      return;
+    }
+
+    valJobId = uploadRes.job_id;
+    document.getElementById('section-val-console').classList.remove('hidden');
+    document.getElementById('section-val-results').classList.add('hidden');
+    document.getElementById('val-console-log').innerHTML = '';
+
+    escucharProgresoValidador(valJobId);
+  }
+
+  function escucharProgresoValidador(jobId) {
+    if (valSseSource) valSseSource.close();
+    valSseSource = new EventSource('/api/progress/' + jobId);
+    const consoleEl = document.getElementById('val-console-log');
+
+    valSseSource.onmessage = function(e) {
+      const data = JSON.parse(e.data);
+      if (data.mensaje) {
+        const div = document.createElement('div');
+        div.className = 'log-' + (data.nivel || 'INFO');
+        div.textContent = data.mensaje;
+        consoleEl.appendChild(div);
+        consoleEl.scrollTop = consoleEl.scrollHeight;
+      }
+      if (data.done) {
+        valSseSource.close();
+        if (data.status === 'validated' && data.result) {
+          mostrarResultadosValidacion(data.result);
+        } else if (data.status === 'error') {
+          toast('Error: ' + (data.error || 'Validacion fallida'), 'error');
+        }
+        const dot = document.getElementById('val-running-dot');
+        const badge = document.getElementById('val-console-badge');
+        if (dot) { dot.classList.remove('pulse-ring'); dot.classList.add('bg-emerald-400'); }
+        if (badge) badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400"></span> Finalizado';
+        resetearBtnValidador();
+      }
+    };
+  }
+
+  function mostrarResultadosValidacion(result) {
+    document.getElementById('section-val-results').classList.remove('hidden');
+    const errors = result.errors || 0;
+    const warnings = result.warnings || 0;
+    const icon = document.getElementById('val-result-icon');
+    const title = document.getElementById('val-result-title');
+    const sub = document.getElementById('val-result-sub');
+
+    if (errors > 0) {
+      icon.className = 'w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center';
+      icon.innerHTML = '<svg class="w-6 h-6 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+      title.textContent = 'Se encontraron ' + errors + ' error(es)';
+      title.className = 'text-lg font-bold text-red-400';
+    } else if (warnings > 0) {
+      title.textContent = 'Validacion con ' + warnings + ' advertencia(s)';
+      title.className = 'text-lg font-bold text-amber-400';
+    } else {
+      title.textContent = 'Validacion Exitosa!';
+      title.className = 'text-lg font-bold text-emerald-400';
+    }
+    sub.textContent = result.duracion_humana ? 'Completada en ' + result.duracion_humana : '';
+
+    // Stats
+    const grid = document.getElementById('val-stats-grid');
+    grid.innerHTML = '';
+    const items = [
+      { label: 'Errores', value: errors, icon: '❌', color: 'red' },
+      { label: 'Advertencias', value: warnings, icon: '⚠️', color: 'amber' },
+      { label: 'Hallazgos', value: result.total_rules_executed || 0, icon: '📋', color: 'blue' },
+      { label: 'Duracion', value: result.duracion_humana || '-', icon: '⏱️', color: 'purple' },
+    ];
+    items.forEach(item => {
+      grid.innerHTML += '<div class="stat-card rounded-xl p-4 border border-slate-700/50"><p class="text-2xl mb-1">' + item.icon + '</p><p class="text-2xl font-bold text-white">' + item.value + '</p><p class="text-xs text-slate-400 font-medium">' + item.label + '</p></div>';
+    });
+
+    // Findings table
+    const tbody = document.getElementById('val-findings-tbody');
+    tbody.innerHTML = '';
+    const findings = result.findings || [];
+    for (const f of findings.slice(0, 100)) {
+      const sevColor = f.severity === 'ERROR' ? 'text-red-400 bg-red-500/10' : (f.severity === 'WARN' ? 'text-amber-400 bg-amber-500/10' : 'text-slate-400 bg-slate-500/10');
+      tbody.innerHTML += '<tr class="border-b border-slate-700/30"><td class="px-3 py-2"><span class="px-2 py-0.5 rounded text-xs font-medium ' + sevColor + '">' + f.severity + '</span></td><td class="px-3 py-2 text-slate-300 font-mono text-xs">' + (f.rule_id || '') + '</td><td class="px-3 py-2 text-slate-400 text-xs">' + (f.factura || '-') + '</td><td class="px-3 py-2 text-slate-500 text-xs">' + (f.linea || '-') + '</td><td class="px-3 py-2 text-slate-400 text-xs">' + (f.campo || '-') + '</td><td class="px-3 py-2 text-slate-300 text-xs">' + (f.mensaje || '').substring(0, 150) + '</td></tr>';
+    }
+    if (findings.length > 100) {
+      tbody.innerHTML += '<tr><td colspan="6" class="px-3 py-2 text-slate-500 text-xs text-center">... y ' + (findings.length - 100) + ' hallazgos mas (descarga el Excel para ver todos)</td></tr>';
+    }
+  }
+
+  async function descargarReporteValidacion() {
+    if (!valJobId) { toast('No hay validacion disponible', 'error'); return; }
+    try {
+      const response = await fetch('/api/validar/' + valJobId + '/reporte');
+      if (!response.ok) throw new Error('Error al descargar');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'reporte_validacion_' + valJobId + '.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch(e) {
+      toast('Error al descargar reporte: ' + e.message, 'error');
+    }
+  }
+
+  function resetearBtnValidador() {
+    const btn = document.getElementById('btn-validar');
+    btn.disabled = !(valUploaded.furips1 && valUploaded.furips2);
+    btn.innerHTML = '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Validar Planos';
+  }
+
+  function resetearValidador() {
+    valJobId = null;
+    valUploaded = { furips1: false, furips2: false, pdf: false };
+    ['furips1','furips2','pdf'].forEach(k => {
+      const el = document.getElementById('file-val-' + k);
+      if (el) el.value = '';
+      const dz = document.getElementById('dz-val-' + k);
+      if (dz) dz.classList.remove('has-file','dragover');
+      const lbl = document.getElementById('label-val-' + k);
+      if (lbl) { lbl.textContent = 'Arrastra o haz clic'; lbl.className = 'text-xs text-slate-500'; }
+    });
+    document.getElementById('section-val-console').classList.add('hidden');
+    document.getElementById('section-val-results').classList.add('hidden');
+    document.getElementById('val-console-log').innerHTML = '';
+    resetearBtnValidador();
+    document.getElementById('btn-validar').disabled = true;
   }
 
   // ─── Init ─────────────────────────────────────────────────────────

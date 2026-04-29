@@ -23,6 +23,7 @@ from database.db_connector import probar_conexion
 from services.excel_reader import _encontrar_columna
 from services.furips_reacondicionador import reacondicionar_desde_excel
 from reports.excel_reporter import generar_reporte_reacondicionamiento
+from services.plano_validator import PlanoValidator
 
 # ─── App Setup ────────────────────────────────────────────────────────
 app = Flask(__name__)
@@ -439,6 +440,16 @@ def api_progress(job_id: str):
                 yield f"data: {json.dumps(payload)}\n\n"
                 break
 
+            if job["status"] == "validated":
+                payload = {
+                    "done": True,
+                    "status": job["status"],
+                    "result": job.get("result"),
+                    "error": job.get("error"),
+                }
+                yield f"data: {json.dumps(payload)}\n\n"
+                break
+
             if job["status"] == "reacondicionado":
                 payload = {
                     "done": True,
@@ -531,6 +542,106 @@ def api_jobs():
             for jid, j in jobs.items()
         ]
     return jsonify(resumen)
+
+
+# ============================================================================
+# API: VALIDADOR DE PLANOS (Circular 022)
+# ============================================================================
+
+@app.route("/api/validar", methods=["POST"])
+def api_validar():
+    """Recibe FURIPS1, FURIPS2 y opcionalmente PDFs. Ejecuta validacion."""
+    archivos_requeridos = ["furips1", "furips2"]
+    for nombre in archivos_requeridos:
+        if nombre not in request.files:
+            return jsonify({"ok": False, "error": f"Falta el archivo '{nombre}'"}), 400
+
+    job_id = str(uuid.uuid4())[:8]
+    rutas = {}
+
+    for nombre in archivos_requeridos:
+        archivo = request.files[nombre]
+        if not archivo.filename:
+            return jsonify({"ok": False, "error": f"Archivo '{nombre}' sin nombre"}), 400
+        if not archivo.filename.lower().endswith('.txt'):
+            return jsonify({"ok": False, "error": f"'{nombre}' debe ser .txt"}), 400
+
+        ext = '.txt'
+        nombre_dest = f"val_{nombre}_{job_id}{ext}"
+        ruta = _guardar_upload(archivo, nombre_dest)
+        rutas[nombre] = ruta
+
+    # Facturas PDF opcionales
+    job_invoice_dir = os.path.join(config.INVOICE_DIR, f"val_{job_id}")
+    os.makedirs(job_invoice_dir, exist_ok=True)
+    pdfs = request.files.getlist('facturas_pdf')
+    conteo_pdfs = 0
+    for pdf in pdfs:
+        if pdf and pdf.filename.lower().endswith('.pdf'):
+            nombre_seguro = secure_filename(pdf.filename)
+            pdf.save(os.path.join(job_invoice_dir, nombre_seguro))
+            conteo_pdfs += 1
+
+    with jobs_lock:
+        jobs[job_id] = {
+            "status": "validating",
+            "logs": [],
+            "result": None,
+            "error": None,
+            "created_at": datetime.now().isoformat(),
+            "rutas": rutas,
+            "invoice_dir": job_invoice_dir,
+            "facturas_objetivo": [],
+        }
+
+    def _run_validacion():
+        inicio = time.perf_counter()
+        def log_fn(msg: str, nivel: str = "INFO"):
+            _agregar_log(job_id, msg, nivel)
+
+        validator = PlanoValidator(logger_cb=log_fn)
+        try:
+            resultado = validator.ejecutar(
+                ruta_furips1=rutas["furips1"],
+                ruta_furips2=rutas["furips2"],
+                invoice_dir=job_invoice_dir if conteo_pdfs > 0 else None,
+                job_id=job_id,
+            )
+            with jobs_lock:
+                jobs[job_id]["status"] = "validated"
+                jobs[job_id]["result"] = resultado
+                jobs[job_id]["result"]["duracion_humana"] = resultado.get("duracion_humana") or _formatear_duracion(time.perf_counter() - inicio)
+            log_fn(f"[VALIDADOR] Validacion completada en {resultado.get('duracion_humana', 'N/D')}")
+        except Exception as e:
+            log_fn(f"[VALIDADOR] ERROR: {e}", "ERROR")
+            with jobs_lock:
+                jobs[job_id]["status"] = "error"
+                jobs[job_id]["error"] = str(e)
+
+    hilo = threading.Thread(target=_run_validacion, daemon=True)
+    hilo.start()
+    return jsonify({"ok": True, "job_id": job_id, "mensaje": "Validacion iniciada"})
+
+
+@app.route("/api/validar/<job_id>/reporte")
+def api_validar_reporte(job_id: str):
+    """Descarga el reporte Excel de validacion."""
+    with jobs_lock:
+        job = jobs.get(job_id)
+
+    if not job or job["status"] != "validated":
+        return jsonify({"ok": False, "error": "Validacion no disponible"}), 404
+
+    from reports.validation_reporter import generar_reporte_validacion
+    resultado = job.get("result") or {}
+    ruta_reporte = os.path.join(config.OUTPUT_DIR, f"reporte_validacion_{job_id}.xlsx")
+    try:
+        generar_reporte_validacion(resultado, ruta_reporte)
+        return send_file(ruta_reporte, as_attachment=True,
+                         download_name=f"reporte_validacion_{job_id}.xlsx")
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
 
 
 # ─────────────────────────────────────────────────────────────────────
