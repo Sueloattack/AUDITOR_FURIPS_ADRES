@@ -1048,6 +1048,170 @@ class PlanoValidator:
                         break  # Solo una advertencia por factura
 
     # ═══════════════════════════════════════════════════════════════
+    # CATEGORÍA I: Verificación contra Facturas PDF (OCR)
+    # ═══════════════════════════════════════════════════════════════
+
+    def _validar_contra_pdfs(self, filas_f2: List[List[str]], invoice_dir: str,
+                              max_pdfs: int = 10):
+        """Compara items de facturas PDF contra lineas de FURIPS2 usando OCR."""
+        if not invoice_dir or not os.path.isdir(invoice_dir):
+            return
+
+        self.log(f"[VALIDADOR] Verificando facturas PDF en {invoice_dir} (max {max_pdfs})...")
+
+        # Agrupar lineas F2 por factura
+        f2_por_factura: Dict[str, List[tuple]] = {}
+        for num_fila, fila in enumerate(filas_f2, start=1):
+            factura = get_campo(fila, f2.IDX_FACTURA)
+            if factura:
+                f2_por_factura.setdefault(factura, []).append((num_fila, fila))
+
+        # Obtener lista de PDFs disponibles
+        from services.ocr_service import buscar_pdf_factura
+        try:
+            from services.ocr_service import extraer_datos_factura_vision
+            _OCR_DISPONIBLE = True
+        except Exception:
+            self.log("[VALIDADOR] OCR Vision no disponible, omitiendo verificacion PDF.", "WARN")
+            return
+
+        procesados = 0
+        ocr_cache: Dict[str, Dict] = {}
+
+        for factura in sorted(f2_por_factura.keys()):
+            if procesados >= max_pdfs:
+                self.log(f"[VALIDADOR] Limite de {max_pdfs} PDFs alcanzado.", "INFO")
+                break
+
+            ruta_pdf = buscar_pdf_factura(invoice_dir, factura)
+            if not ruta_pdf:
+                continue
+
+            procesados += 1
+            self.log(f"[VALIDADOR] PDF {procesados}/{max_pdfs}: {os.path.basename(ruta_pdf)}")
+
+            # Extraer datos del PDF (con cache)
+            if ruta_pdf in ocr_cache:
+                datos_ocr = ocr_cache[ruta_pdf]
+            else:
+                try:
+                    datos_ocr = extraer_datos_factura_vision(ruta_pdf)
+                    ocr_cache[ruta_pdf] = datos_ocr
+                except Exception as e:
+                    self.log(f"[VALIDADOR] Error OCR en {os.path.basename(ruta_pdf)}: {e}", "WARN")
+                    continue
+
+            if "error" in datos_ocr:
+                continue
+
+            # ─── R060: Verificar numero de factura ────────────────
+            num_factura_ocr = str(datos_ocr.get("numero_factura") or "").strip().upper()
+            if num_factura_ocr and num_factura_ocr != factura.upper():
+                # Buscar si el numero del PDF corresponde a OTRA factura en F2
+                if num_factura_ocr in f2_por_factura:
+                    self._add("I01", "PDF_OCR", "WARN", "2108",
+                              factura=factura,
+                              valor_actual=factura,
+                              valor_esperado=num_factura_ocr,
+                              mensaje=f"PDF '{os.path.basename(ruta_pdf)}' declara factura {num_factura_ocr} pero el nombre sugiere {factura}.",
+                              sugerencia="Verifica que el PDF corresponda a la factura correcta.")
+                else:
+                    self._add("I01", "PDF_OCR", "ERROR", "2108",
+                              factura=factura,
+                              valor_actual=factura,
+                              valor_esperado=num_factura_ocr,
+                              mensaje=f"El numero de factura en el PDF ({num_factura_ocr}) no coincide con FURIPS ({factura}).",
+                              sugerencia="Verifica que el PDF corresponda a esta factura.")
+
+            # ─── R061/R062: Comparar items ────────────────────────
+            items_ocr = datos_ocr.get("TABLA_DE_ITEMS", []) or []
+            if not items_ocr:
+                self._add("I02", "PDF_OCR", "WARN", "2108",
+                          factura=factura,
+                          mensaje=f"PDF '{os.path.basename(ruta_pdf)}' no tiene items detectables por OCR.",
+                          sugerencia="Verifica que la factura sea legible y contenga tabla de items.")
+                continue
+
+            # Construir set de codigos y descripciones en F2
+            codigos_f2 = set()
+            descs_f2 = set()
+            total_f2 = 0
+            for num_fila, fila in f2_por_factura.get(factura, []):
+                cod = get_campo(fila, f2.IDX_CODIGO).strip()
+                desc = get_campo(fila, f2.IDX_DESCRIPCION).upper().strip()
+                vtf = self._safe_int(get_campo(fila, f2.IDX_VLR_TOTAL))
+                if cod:
+                    codigos_f2.add(cod)
+                if desc:
+                    descs_f2.add(desc[:40])  # primeros 40 chars
+                total_f2 += vtf
+
+            # R062: Comparar totales
+            total_ocr = 0
+            items_sin_match = 0
+            items_con_match = 0
+
+            for item in items_ocr[:50]:  # max 50 items
+                cod_ocr = str(item.get("codigo") or "").strip()
+                desc_ocr = str(item.get("descripcion") or "").upper().strip()
+                try:
+                    valor_ocr = int(float(str(item.get("valor_total") or "0")))
+                except Exception:
+                    valor_ocr = 0
+                total_ocr += valor_ocr
+
+                # Buscar match en F2
+                encontrado = False
+                if cod_ocr and cod_ocr in codigos_f2:
+                    encontrado = True
+                elif desc_ocr and any(desc_ocr[:30] in d for d in descs_f2):
+                    encontrado = True
+                elif desc_ocr and any(d[:30] in desc_ocr for d in descs_f2):
+                    encontrado = True
+
+                if encontrado:
+                    items_con_match += 1
+                else:
+                    items_sin_match += 1
+
+            # Reportar items sin match
+            if items_sin_match > 0:
+                pct_sin_match = int(items_sin_match / max(len(items_ocr), 1) * 100)
+                if pct_sin_match > 50:
+                    self._add("I03", "PDF_OCR", "ERROR", "2108",
+                              factura=factura,
+                              valor_actual=f"{items_con_match}/{len(items_ocr)} coinciden",
+                              mensaje=f"Solo {items_con_match} de {len(items_ocr)} items del PDF tienen correspondencia en FURIPS2 ({pct_sin_match}% sin match).",
+                              sugerencia="Verifica que todos los items facturados esten registrados en FURIPS2.")
+                elif items_sin_match > 0:
+                    self._add("I03", "PDF_OCR", "WARN", "2108",
+                              factura=factura,
+                              valor_actual=f"{items_con_match}/{len(items_ocr)} coinciden",
+                              mensaje=f"{items_sin_match} de {len(items_ocr)} items del PDF no se encontraron en FURIPS2.",
+                              sugerencia="Revisa los items sin correspondencia en el reporte detallado.")
+
+            # R062: Comparar valor total
+            if total_ocr > 0 and total_f2 > 0:
+                diff_pct = abs(total_ocr - total_f2) / max(total_ocr, 1) * 100
+                if diff_pct > 20:
+                    self._add("I04", "PDF_OCR", "ERROR", "2108",
+                              factura=factura,
+                              valor_actual=f"F2={total_f2:,}",
+                              valor_esperado=f"PDF={total_ocr:,}",
+                              mensaje=f"Diferencia de valores >20%: FURIPS2={total_f2:,} vs PDF={total_ocr:,} ({diff_pct:.0f}%).",
+                              sugerencia="Verifica los valores facturados contra la factura fisica.")
+                elif diff_pct > 5:
+                    self._add("I04", "PDF_OCR", "WARN", "2108",
+                              factura=factura,
+                              valor_actual=f"F2={total_f2:,}",
+                              valor_esperado=f"PDF={total_ocr:,}",
+                              mensaje=f"Diferencia de valores: FURIPS2={total_f2:,} vs PDF={total_ocr:,} ({diff_pct:.0f}%).",
+                              sugerencia="Revisa si hay items faltantes o valores incorrectos.")
+
+            self.log(f"[VALIDADOR]   {items_con_match}/{len(items_ocr)} items coinciden, "
+                     f"total F2={total_f2:,} vs PDF={total_ocr:,}")
+
+    # ═══════════════════════════════════════════════════════════════
     # Orquestador
     # ═══════════════════════════════════════════════════════════════
 
@@ -1145,6 +1309,17 @@ class PlanoValidator:
         except Exception as e:
             self.log(f"[VALIDADOR] Error en reglas especiales: {e}", "ERROR")
             self.log(traceback.format_exc(), "DEBUG")
+
+        # ─── Fase 4: Verificacion OCR contra facturas PDF ─────────
+        if invoice_dir and os.path.isdir(invoice_dir):
+            try:
+                self._validar_contra_pdfs(filas_f2, invoice_dir)
+                self.log("[VALIDADOR] Verificacion contra PDFs completada.")
+            except Exception as e:
+                self.log(f"[VALIDADOR] Error en verificacion PDFs: {e}", "ERROR")
+                self.log(traceback.format_exc(), "DEBUG")
+        else:
+            self.log("[VALIDADOR] Sin carpeta de facturas PDF. Omitiendo verificacion OCR.")
 
         return self._build_result(job_id, time.perf_counter() - inicio)
 
