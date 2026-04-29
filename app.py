@@ -599,7 +599,7 @@ def api_validar():
         def log_fn(msg: str, nivel: str = "INFO"):
             _agregar_log(job_id, msg, nivel)
 
-        validator = PlanoValidator(logger_cb=log_fn)
+        validator = PlanoValidator(logger_cb=log_fn, desde_web=True)
         try:
             resultado = validator.ejecutar(
                 ruta_furips1=rutas["furips1"],

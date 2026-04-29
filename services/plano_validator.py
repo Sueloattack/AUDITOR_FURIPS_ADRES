@@ -174,8 +174,9 @@ class ValidationResult:
 class PlanoValidator:
     """Validador determinístico de planos FURIPS (Fase 1+2: BD para bloques, patrones para tipos)."""
 
-    def __init__(self, logger_cb: Optional[Callable] = None):
+    def __init__(self, logger_cb: Optional[Callable] = None, desde_web: bool = False):
         self.logger_cb = logger_cb
+        self.desde_web = desde_web
         self.findings: List[Dict] = []
         self._counts = {"passed": 0, "warnings": 0, "errors": 0}
         self._ia_llamadas = 0
@@ -235,6 +236,8 @@ class PlanoValidator:
     # ═══════════════════════════════════════════════════════════════
 
     def _validar_nombres_archivo(self, ruta_f1: str, ruta_f2: str):
+        if getattr(self, 'desde_web', False):
+            return  # Nombres renombrados por el upload, no validar
         nombre_f1 = os.path.basename(ruta_f1)
         nombre_f2 = os.path.basename(ruta_f2)
 
