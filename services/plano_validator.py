@@ -77,10 +77,12 @@ _TYPE6_PATTERNS = [
     r"SISTEMA DE GASTION DE FLUIDOS", r"SUPER SUTURA",
 ]
 _TYPE2_PATTERNS = [
-    r"CURACION", r"RADIOGRAFIA", r"TOMOGRAFIA", r"RESONANCIA",
-    r"ECOGRAFIA", r"CONSULTA", r"TERAPIA", r"CIRUGIA", r"GLUCOMETRIA",
+    r"CONSULTA", r"CURACION", r"RADIOGRAFIA", r"TOMOGRAFIA", r"RESONANCIA",
+    r"ECOGRAFIA", r"TERAPIA", r"CIRUGIA", r"GLUCOMETRIA",
     r"ELECTROCARDIOGRAMA", r"PORTATILES", r"HABITACION",
     r"SALA ESPECIAL", r"SUERO ORINA Y OTROS", r"CUADRO HEMATICO",
+    r"MEDICINA ESPECIAL", r"MEDICINA GENERAL", r"VALORACION",
+    r"PROCEDIMIENTO", r"EXTRACCION", r"DESBRIDAMIENTO",
 ]
 _TYPE8_PATTERNS = [r"NO INCLUIDO EN EL MANUAL TARIFARIO", r"NO INCLUIDO EN EL MANUAL", r"NO PBS", r"NO POS"]
 # Códigos que son componentes, no padres quirúrgicos
@@ -96,8 +98,16 @@ MAPA_CAMAS_A_CUPS = {
 
 # Keywords de conductor/pasajero para campo 102
 KEYWORDS_CONDUCTOR = [
-    "CONDUCTOR", "CONDUC", "CONDUCIENDO", "MANEJANDO",
-    "PILOTO", "AL VOLANTE", "AL MANDO",
+    "CALIDAD DE CONDUCTOR", "EN CALIDAD DE CONDUCTOR", "CONDUCTOR DE MOTO",
+    "CONDUCTOR DE MOTOCICLETA", "CONDUCTORA DE MOTO",
+    "CONDUCIENDO", "MANEJANDO", "PILOTO", "AL VOLANTE", "AL MANDO",
+]
+# Frases que indican que la victima NO es el conductor (es un tercero)
+KEYWORDS_CONDUCTOR_TERCERO = [
+    "CONDUCTOR SE DA A LA FUGA", "CONDUCTOR HUYE", "CONDUCTOR PIERDE EL CONTROL",
+    "EL CONDUCTOR DE LA MISMA", "ARROLLADA POR CONDUCTOR",
+    "ARROLLADO POR CONDUCTOR", "COLISIONADO POR CONDUCTOR",
+    "CONDUCTOR DE MOTO EL CUAL SE DA A LA FUGA",
 ]
 KEYWORDS_PASajero = [
     "OCUPANTE", "PASAJERO", "ACOMPANANTE", "COPILOTO",
@@ -766,20 +776,24 @@ class PlanoValidator:
     def _inferir_tipo_esperado(self, descripcion: str, codigo: str) -> Optional[str]:
         """Infiera el tipo de servicio correcto basado en patrones de descripcion."""
         desc = descripcion.upper()
+        # Transporte y nutricion primero (son muy especificos)
         if self._has_any(desc, _TYPE4_PATTERNS):
             return "4"
         if self._has_any(desc, _TYPE3_PATTERNS):
             return "3"
         if self._has_any(desc, _TYPE5_PATTERNS):
             return "5"
-        if self._has_any(desc, _TYPE6_PATTERNS):
-            return "6"
+        # Osteosintesis antes que dispositivos (tornillos, placas, clavos)
         if self._has_any(desc, _TYPE7_TRUE_PATTERNS):
             return "7"
-        if self._has_any(desc, _TYPE1_PATTERNS):
-            return "1"
+        # CONSULTA y procedimientos antes que medicamentos
+        # "CONSULTA AMBULATORIA DE MEDICINA" NO es medicamento, es tipo 2
         if self._has_any(desc, _TYPE2_PATTERNS):
             return "2"
+        if self._has_any(desc, _TYPE6_PATTERNS):
+            return "6"
+        if self._has_any(desc, _TYPE1_PATTERNS):
+            return "1"
         if self._has_any(desc, _TYPE8_PATTERNS):
             return "8"
         # Si el codigo empieza por 39, probablemente es tipo 2 (procedimiento)
@@ -858,9 +872,14 @@ class PlanoValidator:
         texto_upper = texto.upper()
 
         # Deteccion por keywords
-        resultado["es_conductor"] = any(kw in texto_upper for kw in KEYWORDS_CONDUCTOR)
+        # Primero verificar si "conductor" se refiere a un tercero
+        conductor_tercero = any(kw in texto_upper for kw in KEYWORDS_CONDUCTOR_TERCERO)
+        resultado["es_conductor"] = any(kw in texto_upper for kw in KEYWORDS_CONDUCTOR) and not conductor_tercero
         resultado["es_ocupante"] = any(kw in texto_upper for kw in KEYWORDS_PASajero)
         resultado["es_peaton"] = any(kw in texto_upper for kw in KEYWORDS_PEATON)
+        # Si es peaton y el conductor es tercero, la victima es peaton, no conductor
+        if resultado["es_peaton"] and conductor_tercero:
+            resultado["es_conductor"] = False
 
         # Detectar placa en el texto (formato colombiano: 3 letras + 3 digitos)
         match_placa = re.search(r"\b([A-Z]{3}\d{2,3}[A-Z]?)\b", texto_upper)
@@ -939,16 +958,26 @@ class PlanoValidator:
 
             if analisis["es_conductor"]:
                 # G01: Verificar que campos de conductor esten llenos
+                # Pero si la victima es el conductor Y el vehiculo se dio a la fuga,
+                # los datos del conductor son los de la victima, ya diligenciados
+                texto_upper = get_campo(fila, 101).upper()
+                es_fuga = "SE DA A LA FUGA" in texto_upper or "HUYE" in texto_upper
+                
                 conductor_vacio = []
                 for idx, nombre in [(53, "Ape1 Conductor"), (55, "Nom1 Conductor"),
                                      (57, "TipoDoc Conductor"), (58, "NumDoc Conductor")]:
                     if not get_campo(fila, idx):
                         conductor_vacio.append(nombre)
-                if conductor_vacio:
+                if conductor_vacio and not es_fuga:
                     self._add("G01", "CAMPO_102", "ERROR", "2103",
                               factura=factura, linea=num_fila, campo="Conductor",
-                              mensaje=f"Campo 102 menciona 'conductor' pero faltan: {', '.join(conductor_vacio)}.",
+                              mensaje=f"Campo 102 menciona que la victima es 'conductor' pero faltan: {', '.join(conductor_vacio)}.",
                               sugerencia="Completa los datos del conductor (campos 54-63).")
+                elif conductor_vacio and es_fuga:
+                    self._add("G01", "CAMPO_102", "ADVERTENCIA", "2103",
+                              factura=factura, linea=num_fila, campo="Conductor",
+                              mensaje=f"Faltan datos del conductor ({', '.join(conductor_vacio)}), pero el vehiculo se dio a la fuga.",
+                              sugerencia="Si no se identifico al conductor, dejar vacio es aceptable.")
 
                 # G02: Verificar coherencia con estado aseguramiento
                 est_aseg = get_campo(fila, 27)
@@ -968,26 +997,41 @@ class PlanoValidator:
                               sugerencia="Registra la placa del vehiculo.")
 
             elif analisis["es_peaton"]:
-                # Si es peaton, verificar que no haya campos de conductor llenos incorrectamente
+                # Si es peaton, verificar coherencia con estado aseguramiento
                 est_aseg = get_campo(fila, 27)
-                if est_aseg in {"1", "2", "4", "6", "7", "8"}:
+                placa_f1 = get_campo(fila, 29)
+                # Si hay placa identificada, el estado aseguramiento es correcto
+                # (el vehiculo que lo atropello tiene placa)
+                if est_aseg in {"1", "2", "4", "6", "7", "8"} and not placa_f1:
+                    # Sin placa pero con estado aseguramiento != fantasma -> inconsistente
                     self._add("G01", "CAMPO_102", "ADVERTENCIA", "2103",
                               factura=factura, linea=num_fila, campo="Estado Aseguramiento",
                               valor_actual=est_aseg,
-                              mensaje="Campo 102 dice 'peaton' pero Estado Aseguramiento indica vehiculo involucrado.",
-                              sugerencia="Para peatones, Estado Aseguramiento debe ser 3 (fantasma) si no se identifica vehiculo.")
+                              mensaje="Campo 102 dice 'peaton' y no hay placa, pero Estado Aseguramiento=" + est_aseg + " indica vehiculo.",
+                              sugerencia="Si el vehiculo se dio a la fuga, Estado Aseguramiento debe ser 3 (fantasma).")
 
         # ─── G03: CUPS faltante ──────────────────────────────────
-        # Verificar si hay procedimientos (tipo=2) en F2 y el CUPS en F1
-        facturas_con_procedimientos = set()
+        # Solo verificar si hay codigos SOAT validos (en tabla honorarios) en F2
+        facturas_con_soat = set()
         for fila in filas_f2:
             tipo = get_campo(fila, f2.IDX_TIPO)
-            if tipo == "2":
-                factura = get_campo(fila, f2.IDX_FACTURA)
-                if factura:
-                    facturas_con_procedimientos.add(factura)
+            codigo = get_campo(fila, f2.IDX_CODIGO)
+            if tipo == "2" and codigo:
+                # Solo cuenta si es un SOAT valido (en BD honorarios)
+                es_soat = False
+                if _DB_DISPONIBLE:
+                    try:
+                        datos = obtener_datos_honorario(codigo)
+                        if datos:
+                            es_soat = True
+                    except Exception:
+                        pass
+                if es_soat:
+                    factura = get_campo(fila, f2.IDX_FACTURA)
+                    if factura:
+                        facturas_con_soat.add(factura)
 
-        for factura in facturas_con_procedimientos:
+        for factura in facturas_con_soat:
             if factura not in f1_por_factura:
                 continue
             num_fila, fila_f1 = f1_por_factura[factura]
@@ -997,8 +1041,8 @@ class PlanoValidator:
             if not cups_hosp and not cups_ppal:
                 self._add("G03", "CUPS", "ADVERTENCIA", "2108",
                           factura=factura, linea=num_fila, campo="CUPS",
-                          mensaje="Hay procedimientos en FURIPS2 pero FURIPS1 no tiene codigo CUPS de hospitalizacion (campo 38) ni CUPS quirurgico principal (campo 40).",
-                          sugerencia="Registra el codigo CUPS del servicio principal en F1[38] o F1[40].")
+                          mensaje="Hay codigos SOAT en FURIPS2 pero FURIPS1 no tiene CUPS de hospitalizacion (F1[38]) ni CUPS quirurgico principal (F1[40]).",
+                          sugerencia="Registra el codigo CUPS en F1[38] o F1[40].")
 
         # ─── G04-G08: Camas -> CUPS ──────────────────────────────
         # Buscar codigos de cama en FURIPS2
