@@ -45,7 +45,7 @@ final class PdfSupportTextExtractor
         ];
     }
 
-    private function extractText(string $absolutePath): string
+    public function extractText(string $absolutePath): string
     {
         $raw = @file_get_contents($absolutePath);
         if (!is_string($raw) || $raw === '') {

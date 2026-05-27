@@ -1,0 +1,1 @@
+& 'C:\laragon\bin\php\php-8.2.7-Win32-vs16-x86\php.exe' '.\artisan' serve --host=0.0.0.0 --port=8000

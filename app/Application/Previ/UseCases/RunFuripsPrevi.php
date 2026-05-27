@@ -36,9 +36,14 @@ final class RunFuripsPrevi
         $paths = [
             'furips_zip' => $this->artifacts->storeUploadedFile($jobId, 'furips_previ', $input->furipsZip),
         ];
+        $invoiceFiles = [];
 
         if ($input->consolidadoCsv !== null) {
             $paths['consolidado_csv'] = $this->artifacts->storeUploadedFile($jobId, 'consolidado', $input->consolidadoCsv);
+        }
+
+        if ($input->facturasPdf !== []) {
+            $invoiceFiles = $this->artifacts->storeInvoiceFiles($jobId, $input->facturasPdf);
         }
 
         $job = new AuditJob(
@@ -49,6 +54,7 @@ final class RunFuripsPrevi
             error: null,
             createdAt: now()->toIso8601String(),
             paths: $paths,
+            invoiceFiles: $invoiceFiles,
         );
         $this->jobs->save($job);
 
@@ -80,6 +86,7 @@ final class RunFuripsPrevi
                 jobId: $jobId,
                 zipStoragePath: $job->paths['furips_zip'],
                 csvStoragePath: $job->paths['consolidado_csv'] ?? null,
+                invoiceFiles: $job->invoiceFiles,
                 logger: $log,
             );
             $log('[PREVI] Correccion terminada.');
@@ -92,6 +99,7 @@ final class RunFuripsPrevi
                 error: null,
                 createdAt: $job->createdAt,
                 paths: $job->paths,
+                invoiceFiles: $job->invoiceFiles,
             ));
 
             return [
@@ -112,6 +120,7 @@ final class RunFuripsPrevi
                 error: $exception->getMessage(),
                 createdAt: $job->createdAt,
                 paths: $job->paths,
+                invoiceFiles: $job->invoiceFiles,
             ));
 
             throw $exception;
