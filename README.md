@@ -1,69 +1,70 @@
-# AUDITOR FURIPS ADRES V4.0 🚀
+# AUDITOR FURIPS ADRES - Laravel
 
-Sistema inteligente de auditoría y corrección automatizada para reclamaciones FURIPS ante la ADRES. Utiliza Inteligencia Artificial (gpt-5.4-mini Vision) y procesamiento de lenguaje natural para validar facturas físicas contra registros magnéticos, asegurando la integridad de los bloques quirúrgicos y minimizando las glosas.
+Base nueva del proyecto en Laravel 11 sobre PHP 8.2.7 Win32.
 
-## 📁 Organización del Proyecto
+## Estado actual
 
-La estructura del código está diseñada de forma modular para separar la lógica de negocio, el procesamiento de datos y la interfaz de usuario:
+La migracion ya no trabaja en modo mixto dentro de la raiz del repositorio.
 
-```text
-AUDITOR_FURIPS_ADRES/
-├── app.py                  # Servidor Flask y API REST (Punto de entrada)
-├── pipeline.py             # Orquestador principal del proceso de auditoría
-├── config.py               # Configuraciones globales y variables de entorno
-├── Analizar/               # Scripts y documentos de reconstrucción y análisis offline
-├── services/               # Lógica central del sistema
-│   ├── ai_extractor.py     # Extracción de datos con GPT-4o Vision
-│   ├── glosa_2108_processor.py  # Procesador dedicado para glosa 2108
-│   ├── ocr_service.py      # Procesamiento de PDFs e imágenes
-│   ├── surgical_writer.py  # Reorganización y corrección de bloques quirúrgicos
-│   ├── validator.py        # Validaciones de integridad y normalización
-│   ├── glosa_router.py     # Lógica de ruteo y manejo de discrepancias
-│   └── *_processor.py      # Lectores de archivos FURIPS 1, 2 y Excel
-├── database/               # Conexión y persistencia de datos (SQL)
-├── schemas/                # Definición de estructuras de datos FURIPS
-├── templates/              # Interfaz web (HTML/Jinja2)
-├── scripts/                # Scripts de utilidad y pruebas masivas
-├── uploads/                # Almacenamiento temporal de archivos subidos
-├── outputs/                # Generación de FURIPS corregidos (.txt)
-├── reports/                # Reportes de auditoría en Excel
-└── log/                    # Trazabilidad de operaciones y errores
-```
+- El codigo Python anterior fue movido a `legacy/`.
+- El backend nuevo vive en `app/`, `routes/`, `resources/`, `config/`, `bootstrap/` y `public/`.
+- Los endpoints Laravel ya disponibles son:
+  - `GET /api/status`
+  - `GET /api/test-db`
+  - `POST /api/upload`
+  - `GET /api/jobs`
+  - `GET /api/jobs/{jobId}`
+  - `GET /api/progress/{jobId}`
+  - `GET /api/download/{jobId}/{fileType}`
+  - `POST /api/reacondicionar/{jobId}`
+  - `POST /api/process/{jobId}`
+  - `POST /api/validar`
 
-## 🛠️ Lo que llevamos hasta el momento
+## Como entrar al programa
 
-- **Pipeline Automatizado**: Integración completa desde la subida de archivos hasta la generación del resultado corregido.
-- **Extracción Híbrida (IA + OCR)**: Estrategia optimizada que prioriza la extracción de texto para reducir el consumo de tokens, recurriendo a Vision solo cuando es estrictamente necesario.
-- **Motor Quirúrgico Avanzado**: Capacidad para reconstruir bloques quirúrgicos (Padre, Cirujano, Anestesiólogo, etc.) basándose en la "Verdad Única" de la factura física.
-- **Validación de Reglas de Negocio**: Normalización automática de códigos y validación de valores monetarios.
-- **Dashboard de Traceabilidad**: Interfaz web para monitorear el progreso de los "Jobs" en tiempo real vía SSE (Server-Sent Events).
+- Entrada web principal: `GET /`
+- Si usas Laragon/Apache con el alias limpio ya configurado: `http://localhost/auditor-furips-adres/`
+- Desde otra maquina de tu red local por Apache: `http://192.168.1.10/auditor-furips-adres/`
+- Fallback actual si necesitas entrar por la ruta publicada tradicional: `http://localhost/PRUEBAS%20FURIPS%202/AUDITOR_FURIPS_ADRES/public/`
+- Si usas servidor embebido con el PHP correcto: ejecutar `./scripts/serve-x86.ps1`
+- Si vas a usar procesamiento asincrono real con colas: ejecutar primero `./scripts/setup-queue-x86.ps1` y luego `./scripts/queue-work-x86.ps1` para preparar y consumir la cola MySQL
+- Luego abrir:
+  - `http://localhost:8000/` desde la misma maquina
+  - `http://TU_IP_LOCAL:8000/` desde otra maquina de la red local
 
-## 📌 Última actualización del repositorio
+La causa del error de `php artisan serve` era que PowerShell estaba resolviendo `php` a `C:\laragon\bin\php\php-8.1.21-nts-vs16-x86\php.exe`. El script `scripts/serve-x86.ps1` ya fuerza el PHP 8.2.7 Win32 correcto.
 
-En esta iteración se incorporaron cambios orientados a endurecer la lógica de auditoría quirúrgica, especialmente para glosa 2108, y a mejorar la trazabilidad de los resultados:
+## Como visualizar paso a paso
 
-- **Procesador dedicado para glosa 2108**: Se agregó `services/glosa_2108_processor.py` para clasificar casos, bloquear reconstrucciones inseguras, detectar ambigüedad entre bloques y validar cierres quirúrgicos con mayor rigor.
-- **Ruta agrupada 2108 por factura**: La auditoría ahora toma las glosas 2108 de procedimientos por factura completa, reutiliza bloques resueltos dentro de la misma factura y elimina la necesidad de una post-auditoría separada.
-- **Reconstrucción y análisis offline**: Se sumaron scripts y documentación en `Analizar/` para reconstrucción de FURIPS2 desde Excel ADRES, cierre metodológico del paquete 31011 y plan operativo para reducción de fallos 2108.
-- **Mejoras en reacondicionamiento y reportería**: El flujo de reacondicionamiento ahora valida mejor la cuadratura por factura, controla líneas con decimales y genera salidas más útiles para auditoría y seguimiento.
-- **Guardrail económico del FURIPS2**: El pipeline compara la salida contra el snapshot reacondicionado base y revierte solo las facturas que rompen la economía objetivo.
-- **Pruebas masivas alineadas al flujo oficial**: `scripts/test_gigante.py` y `tmp/run_2108_dirigido.py` ejecutan reacondicionamiento y auditoría sin post-procesos adicionales.
+1. Si quieres usar Apache/Laragon, abre `http://localhost/auditor-furips-adres/`.
+2. Si quieres usar el servidor embebido, ejecuta `./scripts/serve-x86.ps1` y luego abre `http://localhost:8000/`.
+3. Si quieres procesamiento asincrono real, ejecuta antes `./scripts/setup-queue-x86.ps1` y deja abierto `./scripts/queue-work-x86.ps1` en otra consola.
+4. Verifica el runtime en `GET /api/status`.
+5. Verifica la base de datos con el boton `Probar BD` o con `GET /api/test-db`.
+6. En la portada, carga `FURIPS 1`, `FURIPS 2` y el `Excel de Glosas`.
+7. Ejecuta `Reacondicionar` y luego `Comenzar Auditoria`.
+8. Si solo quieres validar, usa la pestaña `Validador Pre-Envio`.
+9. Revisa `GET /api/jobs` y `GET /api/jobs/{jobId}` para ver el estado y rutas de salida de cada proceso.
 
-## 🎯 Lo que buscamos lograr (Roadmap)
+## Piezas migradas a PHP
 
-1. **Optimización de Costos**: Refinar aún más el uso del API de OpenAI mediante técnicas de compresión de imágenes y selección inteligente de páginas.
-2. **Eliminación Total de "No Subsanado"**: Ajustar la lógica de identificación de bloques para que el 100% de las discrepancias válidas sean corregidas automáticamente.
-3. **Módulo de Análisis Predictivo**: Detectar patrones de glosa recurrentes antes de enviar la reclamación a la ADRES.
-4. **Exportación Masiva**: Capacidad para procesar miles de registros en lotes (batch processing) con reportes consolidados de alta gerencia.
+- Esquemas FURIPS 1 y FURIPS 2.
+- Parser de TXT FURIPS.
+- Infraestructura MySQL y base FoxPro de conectividad.
+- Lector Excel ADRES compatible con PHP x86.
+- Persistencia de jobs en disco para el flujo HTTP nuevo.
+- Reacondicionamiento inicial en PHP para resumen, recorte de facturas objetivo, actualización base de FURIPS1 y salidas descargables.
+- Validación inicial Circular 022 en PHP con reporte CSV descargable.
+- Validación ampliada con cobertura mínima de PDFs por nombre de factura o por texto embebido en el PDF y advertencias por faltantes.
+- Endpoint de auditoría final ya expuesto en Laravel con motor PHP parcial, salidas descargables y reportería base.
+- Resolución ampliada de 2108 quirúrgica cuando el honorario permite inferir el padre aunque la glosa no traiga `39xxx` en el texto.
+- Ruta web principal del sistema con instrucciones de acceso local/red y resumen operativo del backend migrado.
+- Procesamiento asincrono real mediante jobs/queues de Laravel con worker dedicado y compatibilidad x86.
 
-## 🚀 Instalación y Uso
+## Legado
 
-1. Clonar el repositorio.
-2. Crear un entorno virtual: `python -m venv venv`.
-3. Instalar dependencias: `pip install -r requirements.txt`.
-4. Configurar el archivo `.env` con las credenciales de base de datos y `OPENAI_API_KEY`.
-5. Ejecutar el servidor: `python app.py`.
-6. Acceder a `http://localhost:5050`.
+Todo el programa anterior en Python y Flask quedo bajo `legacy/` para consulta o comparacion puntual durante la migracion.
 
----
-*Desarrollado para la optimización de procesos de salud.*
+## Siguiente documento clave
+
+Para ver exactamente que falta por portar, revisar `MIGRACION_LARAVEL_ESTADO.md`.
