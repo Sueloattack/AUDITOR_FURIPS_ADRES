@@ -32,6 +32,7 @@ final class HomeController extends Controller
                 ['method' => 'GET', 'path' => '/api/status', 'description' => 'Salud general del motor PHP.'],
                 ['method' => 'GET', 'path' => '/api/test-db', 'description' => 'Prueba la conexión MySQL del sistema.'],
                 ['method' => 'POST', 'path' => '/api/upload', 'description' => 'Crea un job con FURIPS, Excel y PDFs.'],
+                ['method' => 'POST', 'path' => '/api/previ', 'description' => 'Corrige un ZIP de FURIPS con reglas soportadas desde Consolidado.csv.'],
                 ['method' => 'POST', 'path' => '/api/reacondicionar/{jobId}', 'description' => 'Genera planos reacondicionados.'],
                 ['method' => 'POST', 'path' => '/api/process/{jobId}', 'description' => 'Ejecuta la auditoría final.'],
                 ['method' => 'POST', 'path' => '/api/validar', 'description' => 'Valida Circular 022 y coherencia F1/F2.'],
@@ -45,6 +46,7 @@ final class HomeController extends Controller
                 'Cerrar los casos 2108 todavia ambiguos donde la inferencia del bloque requiere mas de un salto de catalogo o evidencia cruzada.',
                 'Profundizar /api/validar con OCR de imagen real sobre PDFs escaneados, reglas avanzadas de legacy y reporteria final mas rica que el CSV actual.',
                 'Migrar la integracion OpenAI del legacy al flujo Laravel para extraccion y asistencia sobre soportes complejos.',
+                'Expandir Furips Previ mas alla del MVP actual: hoy solo corrige motivos soportados por regla fija y omite los que requieren inferencia adicional o datos clinicos faltantes.',
             ],
         ]);
     }

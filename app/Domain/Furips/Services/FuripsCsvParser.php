@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Furips\Services;
+
+final class FuripsCsvParser
+{
+    /**
+     * @return array<int, array<int, string>>|null
+     */
+    public function parse(string $filePath, int $columnCount): ?array
+    {
+        if (!is_file($filePath)) {
+            return null;
+        }
+
+        $contents = @file_get_contents($filePath);
+        if ($contents === false) {
+            return null;
+        }
+
+        return $this->parseContents($contents, $columnCount);
+    }
+
+    /**
+     * @return array<int, array<int, string>>|null
+     */
+    public function parseContents(string $contents, int $columnCount): ?array
+    {
+        $normalizedContents = $this->normalizeEncoding($contents);
+        $handle = fopen('php://temp', 'r+');
+        if ($handle === false) {
+            return null;
+        }
+
+        fwrite($handle, $normalizedContents);
+        rewind($handle);
+
+        $rows = [];
+
+        while (($row = fgetcsv($handle, 0, ',', '"')) !== false) {
+            if ($row === [null]) {
+                continue;
+            }
+
+            $row = array_map(static fn ($value): string => (string) ($value ?? ''), $row);
+            if ($this->isBlankRow($row)) {
+                continue;
+            }
+
+            $rows[] = $this->normalizeColumnCount($row, $columnCount);
+        }
+
+        fclose($handle);
+
+        return $rows;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    public function save(array $rows, string $filePath): void
+    {
+        $written = @file_put_contents($filePath, $this->render($rows));
+        if ($written === false) {
+            throw new \RuntimeException(sprintf('No se pudo abrir el archivo para escritura: %s', $filePath));
+        }
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    public function render(array $rows): string
+    {
+        $handle = fopen('php://temp', 'r+');
+        if ($handle === false) {
+            throw new \RuntimeException('No se pudo abrir el buffer temporal para renderizar el plano.');
+        }
+
+        foreach ($rows as $row) {
+            fputcsv($handle, $row, ',', '"');
+        }
+
+        rewind($handle);
+        $contents = stream_get_contents($handle);
+        fclose($handle);
+
+        if ($contents === false) {
+            throw new \RuntimeException('No se pudo renderizar el contenido del plano.');
+        }
+
+        return $contents;
+    }
+
+    /**
+     * @param array<int, string> $row
+     */
+    public function field(array $row, int $index, string $default = ''): string
+    {
+        return isset($row[$index]) ? trim($row[$index]) : $default;
+    }
+
+    private function normalizeEncoding(string $contents): string
+    {
+        if (preg_match('//u', $contents) === 1) {
+            return $contents;
+        }
+
+        $converted = @iconv('ISO-8859-1', 'UTF-8//IGNORE', $contents);
+
+        return $converted === false ? $contents : $converted;
+    }
+
+    /**
+     * @param array<int, string> $row
+     */
+    private function isBlankRow(array $row): bool
+    {
+        foreach ($row as $value) {
+            if (trim($value) !== '') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<int, string> $row
+     * @return array<int, string>
+     */
+    private function normalizeColumnCount(array $row, int $columnCount): array
+    {
+        $currentCount = count($row);
+        if ($currentCount < $columnCount) {
+            return array_pad($row, $columnCount, '');
+        }
+
+        if ($currentCount > $columnCount) {
+            return array_slice($row, 0, $columnCount);
+        }
+
+        return $row;
+    }
+}

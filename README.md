@@ -19,6 +19,7 @@ La migracion ya no trabaja en modo mixto dentro de la raiz del repositorio.
   - `POST /api/reacondicionar/{jobId}`
   - `POST /api/process/{jobId}`
   - `POST /api/validar`
+  - `POST /api/previ`
 
 ## Como entrar al programa
 
@@ -44,7 +45,8 @@ La causa del error de `php artisan serve` era que PowerShell estaba resolviendo 
 6. En la portada, carga `FURIPS 1`, `FURIPS 2` y el `Excel de Glosas`.
 7. Ejecuta `Reacondicionar` y luego `Comenzar Auditoria`.
 8. Si solo quieres validar, usa la pestaña `Validador Pre-Envio`.
-9. Revisa `GET /api/jobs` y `GET /api/jobs/{jobId}` para ver el estado y rutas de salida de cada proceso.
+9. Si quieres corregir un lote completo desde `Consolidado.csv`, usa la pestaña `Furips Previ` con tu ZIP de FURIPS y descarga el ZIP corregido.
+10. Revisa `GET /api/jobs` y `GET /api/jobs/{jobId}` para ver el estado y rutas de salida de cada proceso.
 
 ## Piezas migradas a PHP
 
@@ -56,6 +58,7 @@ La causa del error de `php artisan serve` era que PowerShell estaba resolviendo 
 - Reacondicionamiento inicial en PHP para resumen, recorte de facturas objetivo, actualización base de FURIPS1 y salidas descargables.
 - Validación inicial Circular 022 en PHP con reporte CSV descargable.
 - Validación ampliada con cobertura mínima de PDFs por nombre de factura o por texto embebido en el PDF y advertencias por faltantes.
+- Furips Previ inicial en PHP para corregir ZIPs completos con reglas soportadas desde `Consolidado.csv` y generar ZIP final más reporte CSV.
 - Endpoint de auditoría final ya expuesto en Laravel con motor PHP parcial, salidas descargables y reportería base.
 - Resolución ampliada de 2108 quirúrgica cuando el honorario permite inferir el padre aunque la glosa no traiga `39xxx` en el texto.
 - Ruta web principal del sistema con instrucciones de acceso local/red y resumen operativo del backend migrado.

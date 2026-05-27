@@ -146,6 +146,7 @@
         <div class="flex justify-center gap-2 mt-1">
             <button id="tab-auditoria-btn" onclick="switchTab('auditoria')" class="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium transition-all">Auditoria</button>
             <button id="tab-validador-btn" onclick="switchTab('validador')" class="px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all">Validador Pre-Envio</button>
+            <button id="tab-previ-btn" onclick="switchTab('previ')" class="px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all">Furips Previ</button>
         </div>
         <p class="text-slate-400 text-sm max-w-3xl mx-auto leading-relaxed">Carga los archivos FURIPS y el Excel de glosas. El sistema validara, corregira y reconstruira las lineas segun la Seccion 3.5 del Anexo Tecnico ADRES.</p>
     </div>
@@ -282,6 +283,42 @@
         <div id="section-val-results" class="hidden fade-in mt-6"><div class="glass rounded-2xl p-6 space-y-6"><div class="flex items-center gap-3"><div id="val-result-icon" class="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center"><svg class="w-6 h-6 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div><div><h3 id="val-result-title" class="text-lg font-bold text-white">Validacion Completada</h3><p id="val-result-sub" class="text-xs text-slate-400"></p></div></div><div id="val-stats-grid" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div><div class="overflow-x-auto"><table class="w-full text-sm text-left"><thead class="text-xs text-slate-400 uppercase bg-slate-800/50"><tr><th class="px-3 py-2 rounded-tl-lg">Severidad</th><th class="px-3 py-2">Regla</th><th class="px-3 py-2">Factura</th><th class="px-3 py-2">Linea</th><th class="px-3 py-2">Campo</th><th class="px-3 py-2 rounded-tr-lg">Mensaje</th></tr></thead><tbody id="val-findings-tbody"></tbody></table></div><div class="flex flex-wrap gap-3"><button id="btn-dl-val-reporte" onclick="descargarReporteValidacion()" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar Reporte Excel</button><button onclick="resetearValidador()" class="flex items-center gap-2 px-5 py-3 rounded-xl glass hover:bg-slate-700 text-slate-300 font-semibold text-sm transition-all">Nueva Validacion</button></div></div></div>
     </div>
 
+    <div id="tab-previ" class="hidden">
+        <div class="text-center space-y-3 py-4">
+            <h3 class="text-2xl font-bold bg-gradient-to-r from-amber-300 via-orange-300 to-rose-300 bg-clip-text text-transparent">Furips Previ · Correccion guiada por Consolidado</h3>
+            <p class="text-slate-400 text-sm max-w-3xl mx-auto leading-relaxed">Sube un ZIP con tus pares <span class="font-mono text-slate-200">*_FURIPS1.txt</span> y <span class="font-mono text-slate-200">*_FURIPS2.txt</span>. El motor aplicara las correcciones soportadas desde <span class="font-mono text-slate-200">Consolidado.csv</span> y omitira los motivos que aun requieren inferencia adicional.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="glass rounded-2xl p-5 space-y-3">
+                <div class="flex items-center gap-2 mb-1"><div class="w-8 h-8 rounded-lg bg-amber-600/20 flex items-center justify-center"><svg class="w-4 h-4 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1M8 12l4 4m0 0l4-4m-4 4V4"/></svg></div><div><h3 class="text-sm font-semibold text-white">ZIP de FURIPS</h3><p class="text-xs text-slate-500">Requerido · lote masivo</p></div></div>
+                <div id="dz-previ-zip" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-previ-zip').click()" ondragover="dragOver(event,'dz-previ-zip')" ondragleave="dragLeave('dz-previ-zip')" ondrop="dropFile(event,'dz-previ-zip','file-previ-zip')"><svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg><p id="label-previ-zip" class="text-xs text-slate-500">Arrastra o haz clic</p><p class="text-xs text-slate-600 mt-1">.zip</p></div>
+                <input id="file-previ-zip" type="file" accept=".zip" class="hidden" onchange="onFileSelectedPrevi(this, 'dz-previ-zip', 'label-previ-zip')"/>
+            </div>
+
+            <div class="glass rounded-2xl p-5 space-y-3">
+                <div class="flex items-center gap-2 mb-1"><div class="w-8 h-8 rounded-lg bg-rose-600/20 flex items-center justify-center"><svg class="w-4 h-4 text-rose-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div><div><h3 class="text-sm font-semibold text-white">Consolidado.csv</h3><p class="text-xs text-slate-500">Opcional · si no lo subes, se usa el de la raiz</p></div></div>
+                <div id="dz-previ-csv" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-previ-csv').click()" ondragover="dragOver(event,'dz-previ-csv')" ondragleave="dragLeave('dz-previ-csv')" ondrop="dropFile(event,'dz-previ-csv','file-previ-csv')"><svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg><p id="label-previ-csv" class="text-xs text-slate-500">Arrastra o haz clic</p><p class="text-xs text-slate-600 mt-1">.csv</p></div>
+                <input id="file-previ-csv" type="file" accept=".csv,.txt" class="hidden" onchange="onFileSelectedPrevi(this, 'dz-previ-csv', 'label-previ-csv')"/>
+            </div>
+        </div>
+
+        <div class="glass rounded-2xl p-5 mt-4 space-y-3">
+            <h3 class="text-sm font-semibold text-white">Alcance actual del MVP</h3>
+            <ul class="space-y-2 text-sm text-slate-300 list-disc list-inside">
+                <li>Corrige CUPS quirurgico principal invalido vaciando el campo 40 de FURIPS1.</li>
+                <li>Corrige servicio UCI vacio o no permitido forzando <span class="font-mono text-slate-200">0</span> en el campo 42 de FURIPS1.</li>
+                <li>Reporta y omite los motivos todavia no soportados automaticamente.</li>
+            </ul>
+        </div>
+
+        <div class="flex justify-center mt-6"><button id="btn-previ" onclick="iniciarPrevi()" disabled class="btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 px-8 py-4 rounded-2xl text-white font-bold text-base shadow-xl transition-all" style="background: linear-gradient(135deg, #d97706, #c2410c);">Procesar Furips Previ</button></div>
+
+        <div id="section-previ-console" class="hidden fade-in mt-6"><div class="glass rounded-2xl overflow-hidden"><div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between"><div class="flex items-center gap-3"><div class="flex gap-1.5"><span class="w-3 h-3 rounded-full bg-red-500/70"></span><span class="w-3 h-3 rounded-full bg-yellow-500/70"></span><span class="w-3 h-3 rounded-full bg-green-500/70"></span></div><span class="text-xs font-medium text-slate-400 font-mono">Furips Previ · Log en tiempo real</span></div><div id="previ-console-badge" class="flex items-center gap-1.5 text-xs text-amber-300 font-medium"><span id="previ-running-dot" class="w-2 h-2 rounded-full bg-amber-300 pulse-ring"></span>Corrigiendo...</div></div><div id="previ-console-log" class="console p-5 h-80 overflow-y-auto space-y-0.5"></div></div></div>
+
+        <div id="section-previ-results" class="hidden fade-in mt-6"><div class="glass rounded-2xl p-6 space-y-6"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center"><svg class="w-6 h-6 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg></div><div><h3 class="text-lg font-bold text-white">Furips Previ completado</h3><p id="previ-result-sub" class="text-xs text-slate-400"></p></div></div><div id="previ-stats-grid" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3"></div><div class="flex flex-wrap gap-3"><button id="btn-dl-previ-zip" onclick="descargarPrevi('furips_previ_zip')" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar ZIP corregido</button><button id="btn-dl-previ-report" onclick="descargarPrevi('previ_report')" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar reporte Previ</button><button onclick="resetearPrevi()" class="flex items-center gap-2 px-5 py-3 rounded-xl glass hover:bg-slate-700 text-slate-300 font-semibold text-sm transition-all">Nuevo lote</button></div></div></div>
+    </div>
+
     <section class="grid grid-cols-1 xl:grid-cols-[1.1fr,0.9fr] gap-6">
         <div class="glass rounded-2xl p-6">
             <h2 class="text-xl font-bold text-white">Endpoints disponibles</h2>
@@ -321,6 +358,10 @@
     let valSseSource = null;
     let valUploaded = { furips1: false, furips2: false, pdf: false };
     let validationLogSeen = new Set();
+    let previJobId = null;
+    let previSseSource = null;
+    let previUploaded = { zip: false, csv: false };
+    let previLogSeen = new Set();
 
     function invalidarJobActual() {
         if (!currentJobId) return;
@@ -638,17 +679,120 @@
     function switchTab(tab) {
         const btnAud = document.getElementById('tab-auditoria-btn');
         const btnVal = document.getElementById('tab-validador-btn');
+        const btnPrevi = document.getElementById('tab-previ-btn');
         const divAud = document.getElementById('tab-auditoria');
         const divVal = document.getElementById('tab-validador');
+        const divPrevi = document.getElementById('tab-previ');
         if (tab === 'auditoria') {
             btnAud.className = 'px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium transition-all';
             btnVal.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
-            divAud.classList.remove('hidden'); divVal.classList.add('hidden');
-        } else {
+            btnPrevi.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
+            divAud.classList.remove('hidden'); divVal.classList.add('hidden'); divPrevi.classList.add('hidden');
+        } else if (tab === 'validador') {
             btnVal.className = 'px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-medium transition-all';
             btnAud.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
-            divAud.classList.add('hidden'); divVal.classList.remove('hidden');
+            btnPrevi.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
+            divAud.classList.add('hidden'); divVal.classList.remove('hidden'); divPrevi.classList.add('hidden');
+        } else {
+            btnPrevi.className = 'px-4 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-medium transition-all';
+            btnAud.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
+            btnVal.className = 'px-4 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all';
+            divAud.classList.add('hidden'); divVal.classList.add('hidden'); divPrevi.classList.remove('hidden');
         }
+    }
+
+    function onFileSelectedPrevi(input, dzId, labelId) {
+        if (!input.files.length) return;
+        const dz = document.getElementById(dzId);
+        const lbl = document.getElementById(labelId);
+        dz.classList.add('has-file');
+        lbl.textContent = input.files.length > 1 ? input.files.length + ' archivos seleccionados' : input.files[0].name;
+        lbl.classList.remove('text-slate-500'); lbl.classList.add('text-emerald-400', 'font-medium');
+        if (dzId === 'dz-previ-zip') previUploaded.zip = true;
+        if (dzId === 'dz-previ-csv') previUploaded.csv = true;
+        document.getElementById('btn-previ').disabled = !previUploaded.zip;
+    }
+
+    async function iniciarPrevi() {
+        const btn = document.getElementById('btn-previ'); btn.disabled = true; btn.textContent = 'Procesando...';
+        const formData = new FormData();
+        formData.append('furips_zip', document.getElementById('file-previ-zip').files[0]);
+        const csvFile = document.getElementById('file-previ-csv').files[0];
+        if (csvFile) formData.append('consolidado_csv', csvFile);
+        let uploadRes;
+        try {
+            const res = await fetch('/api/previ', { method: 'POST', body: formData });
+            uploadRes = await res.json();
+        } catch (e) { toast('Error al iniciar Furips Previ: ' + e.message, 'error'); resetearBtnPrevi(); return; }
+        if (!uploadRes.ok) { toast(uploadRes.error || 'Error al iniciar Furips Previ', 'error'); resetearBtnPrevi(); return; }
+        previJobId = uploadRes.job_id;
+        document.getElementById('section-previ-console').classList.remove('hidden'); document.getElementById('section-previ-results').classList.add('hidden'); document.getElementById('previ-console-log').innerHTML = ''; previLogSeen = new Set();
+        if (uploadRes.mensaje) toast(uploadRes.mensaje, 'info');
+        escucharProgresoPrevi(previJobId);
+    }
+
+    function escucharProgresoPrevi(jobId) {
+        if (previSseSource) previSseSource.close();
+        previSseSource = new EventSource('/api/progress/' + jobId);
+        const consoleEl = document.getElementById('previ-console-log');
+        previSseSource.onmessage = function(e) {
+            const data = JSON.parse(e.data);
+            if (data.mensaje) {
+                const logKey = `${data.ts || ''}|${data.nivel || 'INFO'}|${data.mensaje}`;
+                if (!previLogSeen.has(logKey)) {
+                    previLogSeen.add(logKey);
+                    const div = document.createElement('div'); div.className = 'log-' + (data.nivel || 'INFO'); div.textContent = data.mensaje; consoleEl.appendChild(div); consoleEl.scrollTop = consoleEl.scrollHeight;
+                }
+            }
+            if (data.done) {
+                previSseSource.close();
+                if (data.status === 'completed' && data.result) mostrarResultadosPrevi(data.result);
+                else if (data.status === 'error') toast('Error: ' + (data.error || 'Furips Previ fallo'), 'error');
+                const dot = document.getElementById('previ-running-dot'); const badge = document.getElementById('previ-console-badge');
+                if (dot) { dot.classList.remove('pulse-ring'); dot.classList.add('bg-emerald-400'); }
+                if (badge) badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Finalizado';
+                resetearBtnPrevi();
+            }
+        };
+    }
+
+    function mostrarResultadosPrevi(result) {
+        document.getElementById('section-previ-results').classList.remove('hidden');
+        document.getElementById('previ-result-sub').textContent = result.duracion_humana ? 'Procesado en ' + result.duracion_humana : '';
+        const grid = document.getElementById('previ-stats-grid'); grid.innerHTML = '';
+        const items = [
+            { label: 'Facturas en ZIP', value: result.facturas_en_zip || 0, icon: 'ZIP' },
+            { label: 'Facturas en CSV', value: result.facturas_con_glosa_en_csv || 0, icon: 'CSV' },
+            { label: 'Facturas corregidas', value: result.facturas_corregidas || 0, icon: 'FIX' },
+            { label: 'Motivos corregidos', value: result.motivos_corregidos || 0, icon: 'OK' },
+            { label: 'Motivos omitidos', value: result.motivos_omitidos || 0, icon: 'OM' },
+            { label: 'Fuente CSV', value: result.fuente_consolidado || '-', icon: 'SRC' },
+        ];
+        items.forEach(item => { grid.innerHTML += `<div class="stat-card rounded-xl p-4 border border-slate-700/50"><p class="text-xs mb-2 text-amber-300 font-semibold uppercase tracking-[0.16em]">${item.icon}</p><p class="text-2xl font-bold text-white">${item.value}</p><p class="text-xs text-slate-400 font-medium">${item.label}</p></div>`; });
+        toast('Furips Previ completado', 'success');
+    }
+
+    async function descargarPrevi(tipo) {
+        if (!previJobId) { toast('No hay lote Furips Previ disponible', 'error'); return; }
+        try {
+            const response = await fetch('/api/download/' + previJobId + '/' + tipo);
+            if (!response.ok) throw new Error('No fue posible descargar el archivo.');
+            const blob = await response.blob(); const nombre = _nombreDescargaDesdeHeaders(response.headers, tipo + '_' + previJobId); const url = window.URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); window.URL.revokeObjectURL(url);
+        } catch (e) { toast('Error al descargar Furips Previ: ' + e.message, 'error'); }
+    }
+
+    function resetearBtnPrevi() {
+        const btn = document.getElementById('btn-previ'); btn.disabled = !previUploaded.zip; btn.textContent = 'Procesar Furips Previ';
+    }
+
+    function resetearPrevi() {
+        previJobId = null; previUploaded = { zip: false, csv: false };
+        ['zip','csv'].forEach(k => {
+            const el = document.getElementById('file-previ-' + k); if (el) el.value = '';
+            const dz = document.getElementById('dz-previ-' + k); if (dz) dz.classList.remove('has-file','dragover');
+            const lbl = document.getElementById('label-previ-' + k); if (lbl) { lbl.textContent = 'Arrastra o haz clic'; lbl.className = 'text-xs text-slate-500'; }
+        });
+        document.getElementById('section-previ-console').classList.add('hidden'); document.getElementById('section-previ-results').classList.add('hidden'); document.getElementById('previ-console-log').innerHTML = ''; resetearBtnPrevi(); document.getElementById('btn-previ').disabled = true;
     }
 
     function onFileSelectedVal(input, dzId, labelId) {

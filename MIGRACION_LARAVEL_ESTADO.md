@@ -5,8 +5,8 @@
 - La migracion HTTP principal ya quedo hecha en Laravel y la entrada operativa del sistema ya no depende de Flask.
 - La migracion funcional NO puede marcarse como terminada todavia sin falsear el estado del proyecto.
 - Lo ya resuelto permite operar el sistema por web, reacondicionar, auditar, validar, descargar artefactos y trabajar por localhost o por IP local.
-- Lo que sigue pendiente de verdad es: OCR de imagen real sobre PDF escaneado, integracion OpenAI y cierre total de heuristicas legacy en reacondicionamiento y auditoria.
-- Validacion ejecutada al cierre de esta fase: `18 tests, 197 assertions` en verde con PHPUnit.
+- Lo que sigue pendiente de verdad es: OCR de imagen real sobre PDF escaneado, integracion OpenAI, cierre total de heuristicas legacy en reacondicionamiento/auditoria y ampliar Furips Previ mas alla de sus reglas iniciales.
+- Validacion ejecutada al cierre de esta fase: existe una prueba feature nueva para `POST /api/previ` ademas de la suite previa del sistema.
 
 ## Ya migrado
 
@@ -15,12 +15,13 @@
 - Endpoints base de jobs: `upload`, `jobs`, `jobs/{jobId}`, `progress/{jobId}`, `download/{jobId}/{fileType}`.
 - Endpoint `POST /api/reacondicionar/{jobId}` implementado en PHP con motor inicial propio.
 - Endpoint `POST /api/validar` implementado en PHP con validaciones base de Circular 022 y reporte CSV descargable.
+- Endpoint `POST /api/previ` implementado en PHP para recibir un ZIP de FURIPS, aplicar correcciones soportadas desde `Consolidado.csv`, devolver un ZIP corregido y emitir un reporte CSV de motivos corregidos/omitidos.
 - Endpoint `POST /api/process/{jobId}` implementado en PHP con orquestación de job, salidas finales, reportería base, ruta determinística 2103 sobre FURIPS1, cambio de tipo de servicio para 2110 y 2108 no quirúrgica, y reconstrucción quirúrgica 2108 con soporte MySQL base para honorarios/tarifas/renombres.
 - Persistencia de jobs y artefactos en `storage/app/private/jobs`.
 - Parser de FURIPS TXT en PHP.
 - Esquemas FURIPS 1 y FURIPS 2 en PHP.
 - Lector Excel ADRES en PHP, con soporte para encabezados desplazados y hojas variables.
-- Ruta web principal `GET /` portada a una interfaz operativa basada en el `index` legacy, con tabs de auditoria y validacion, carga de archivos, progreso y descargas.
+- Ruta web principal `GET /` portada a una interfaz operativa basada en el `index` legacy, con tabs de auditoria, validador y Furips Previ, carga de archivos, progreso y descargas.
 - Acceso limpio por Apache/Laragon mediante `http://localhost/auditor-furips-adres/` y acceso por IP local mediante alias.
 - Script `scripts/serve-x86.ps1` para levantar el servidor embebido con el PHP 8.2.7 Win32 correcto.
 - Scripts `scripts/setup-queue-x86.ps1` y `scripts/queue-work-x86.ps1` para preparar las tablas de cola en MySQL y ejecutar el worker de Laravel con PHP x86.
@@ -39,6 +40,16 @@
 - Ya reconstruye una base quirúrgica funcional dentro de `process`, incluyendo grupo quirúrgico, descripciones `GRUPO XX`, componentes auxiliares por porcentaje tarifario y actualización de FURIPS1 `[96]` y `[97]` para las facturas intervenidas.
 - Todavía NO replica todas las heurísticas avanzadas de clustering/economía del legacy ni cierra todos los casos ambiguos donde el padre debe inferirse indirectamente; el resultado sigue marcado como `motor_php_estado=parcial`.
 
+## Alcance actual de Furips Previ
+
+- Ya recibe un archivo `.zip` con lotes `*_FURIPS1.txt` y `*_FURIPS2.txt`.
+- Ya usa `Consolidado.csv` subido por el usuario o, si no se adjunta, el archivo `Consolidado.csv` en la raiz del proyecto.
+- Ya corrige automaticamente estos motivos soportados hoy:
+	- `El [Código CUPS del procedimiento quirúrgico principal (40)] [...] no se encuentra dentro de la tabla de referencia CUPS.`: vacía el campo 40 de FURIPS1.
+	- `[Se prestó servicio UCI (42)] es campo vacío o no permitido.`: fuerza `0` en el campo 42 de FURIPS1.
+- Ya genera un ZIP corregido y un `reporte_previ_*.csv` con motivos `corregido` u `omitido`.
+- Todavía NO corrige de forma automática los motivos que requieren inferencia clínica, cruce de fuentes o reglas no expresadas con suficiente precisión en `circular022.md`; esos casos se reportan como omitidos.
+
 ## Como visualizar detalladamente el sistema
 
 ### Opcion 1: visualizar por Apache/Laragon con URL limpia
@@ -46,7 +57,7 @@
 1. Asegura que Apache de Laragon este iniciado.
 2. Abre en el navegador: `http://localhost/auditor-furips-adres/`
 3. Si vas a entrar desde otra maquina de tu red local, abre: `http://192.168.1.10/auditor-furips-adres/`
-4. La pantalla correcta debe mostrar el titulo `Auditor FURIPS ADRES V4.0` y la interfaz con tabs `Auditoria` y `Validador Pre-Envio`.
+4. La pantalla correcta debe mostrar el titulo `Auditor FURIPS ADRES V4.0` y la interfaz con tabs `Auditoria`, `Validador Pre-Envio` y `Furips Previ`.
 5. Para verificar que el backend esta vivo, abre tambien: `http://localhost/auditor-furips-adres/api/status`
 
 ### Opcion 2: visualizar por servidor embebido de Laravel
@@ -67,11 +78,13 @@
 4. Cuando termine, confirma que se habiliten las descargas de reacondicionamiento.
 5. Pulsa `Comenzar Auditoria` y verifica que aparezcan estadisticas finales y botones de descarga.
 6. En la pestaña `Validador Pre-Envio`, carga FURIPS 1 y FURIPS 2, y opcionalmente PDFs, para ver hallazgos y descargar el reporte.
+7. En la pestaña `Furips Previ`, carga un ZIP con los pares FURIPS y opcionalmente `Consolidado.csv`; al terminar, descarga el ZIP corregido y el reporte de motivos procesados.
 
 ### Rutas utiles para revisar el estado del sistema
 
 - Estado del runtime: `GET /api/status`
 - Conexion MySQL: `GET /api/test-db`
+- Correccion masiva Previ: `POST /api/previ`
 - Lista de jobs: `GET /api/jobs`
 - Detalle de un job: `GET /api/jobs/{jobId}`
 - Progreso SSE: `GET /api/progress/{jobId}`
@@ -88,6 +101,7 @@
 - Completar el caso de uso de reacondicionamiento para reconstrucción económica y estructural completa de FURIPS2.
 - Profundizar el caso de uso de auditoria completa sobre FURIPS reacondicionados; hoy el endpoint existe, ya corrige 2103 de ingreso/egreso en FURIPS1, resuelve 2110/2108 no quirúrgica y cubre una parte fuerte de 2108 quirúrgica, pero el `motor_php_estado` sigue en `parcial`.
 - Ampliar el caso de uso de validacion Circular 022; hoy cubre reglas estructurales base, coherencia F1/F2 y cobertura minima de PDFs por nombre o texto embebido, pero no OCR de imagen real ni reglas avanzadas del legacy.
+- Ampliar el caso de uso de Furips Previ; hoy corrige solo una primera tanda de motivos deterministas del `Consolidado.csv` y aun no reescribe automaticamente motivos como fechas faltantes, registro medico, consistencias clinicas o reparaciones que dependan de otras fuentes.
 - Mantener y ampliar la descarga de salidas procesadas finales y reporterías cuando existan resultados más ricos que los CSV actuales.
 
 ### 3. Dominio de negocio aun en legacy
@@ -114,8 +128,9 @@
 1. Completar la reconstrucción real de FURIPS2 dentro del reacondicionador PHP.
 2. Profundizar `POST /api/process/{jobId}` hasta cubrir heuristicas economicas y casos ambiguos restantes y pasar de `motor_php_estado=parcial` a completo.
 3. Profundizar `POST /api/validar` con OCR de imagen real, reportería avanzada y validaciones equivalentes al legacy.
-4. Migrar OpenAI al flujo Laravel para extracción y auditoría asistida.
-5. Cuando esos motores existan, retirar definitivamente el uso operativo de `legacy/`.
+4. Ampliar `POST /api/previ` para cubrir mas motivos del `Consolidado.csv` usando reglas trazables contra `circular022.md` y otras fuentes confiables del dominio.
+5. Migrar OpenAI al flujo Laravel para extracción y auditoría asistida.
+6. Cuando esos motores existan, retirar definitivamente el uso operativo de `legacy/`.
 
 ## Ubicacion del programa anterior
 
