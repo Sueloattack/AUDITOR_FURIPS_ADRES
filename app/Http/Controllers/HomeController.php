@@ -14,13 +14,16 @@ final class HomeController extends Controller
     {
         $scheme = $request->getScheme();
         $currentPort = (int) $request->getPort();
-        $currentBaseUrl = $request->getSchemeAndHttpHost();
+        $currentBaseUrl = rtrim(url('/'), '/');
+        $basePath = trim((string) parse_url($currentBaseUrl, PHP_URL_PATH), '/');
+        $apiBaseUrl = $currentBaseUrl . ($basePath === '' ? '/api' : '/index.php/api');
         $localhostBaseUrl = $scheme . '://localhost' . $this->formatPort($currentPort, $scheme);
         $lanIp = $this->detectLanIp();
 
         return view('home', [
             'status' => $getSystemStatus->handle(),
             'currentBaseUrl' => $currentBaseUrl,
+            'apiBaseUrl' => $apiBaseUrl,
             'localhostBaseUrl' => $localhostBaseUrl,
             'laragonBaseUrl' => $scheme . '://localhost/auditor-furips-adres',
             'laragonLanBaseUrl' => $lanIp !== null ? $scheme . '://' . $lanIp . '/auditor-furips-adres' : null,

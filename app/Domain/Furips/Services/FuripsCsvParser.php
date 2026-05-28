@@ -94,6 +94,33 @@ final class FuripsCsvParser
     }
 
     /**
+     * @param array<int, array<int, string>> $rows
+     */
+    public function renderPreservingOriginal(array $rows, string $originalContents): string
+    {
+        if ($rows === []) {
+            return '';
+        }
+
+        $lineEnding = $this->detectLineEnding($originalContents);
+        $preserveTrailingLineEnding = $this->hasTrailingLineEnding($originalContents);
+        $contents = implode($lineEnding, array_map(fn (array $row): string => $this->renderPlainRow($row), $rows));
+
+        if ($preserveTrailingLineEnding) {
+            $contents .= $lineEnding;
+        }
+
+        $outputEncoding = $this->detectOutputEncoding($originalContents);
+        if ($outputEncoding === 'UTF-8') {
+            return $contents;
+        }
+
+        $converted = @iconv('UTF-8', $outputEncoding . '//TRANSLIT//IGNORE', $contents);
+
+        return $converted === false ? $contents : $converted;
+    }
+
+    /**
      * @param array<int, string> $row
      */
     public function field(array $row, int $index, string $default = ''): string
@@ -142,5 +169,45 @@ final class FuripsCsvParser
         }
 
         return $row;
+    }
+
+    /**
+     * @param array<int, string> $row
+     */
+    private function renderPlainRow(array $row): string
+    {
+        return implode(',', array_map(
+            static fn (string $value): string => str_replace(["\r", "\n"], ' ', $value),
+            $row,
+        ));
+    }
+
+    private function detectLineEnding(string $contents): string
+    {
+        if (str_contains($contents, "\r\n")) {
+            return "\r\n";
+        }
+
+        if (str_contains($contents, "\n")) {
+            return "\n";
+        }
+
+        if (str_contains($contents, "\r")) {
+            return "\r";
+        }
+
+        return PHP_EOL;
+    }
+
+    private function hasTrailingLineEnding(string $contents): bool
+    {
+        return str_ends_with($contents, "\r\n")
+            || str_ends_with($contents, "\n")
+            || str_ends_with($contents, "\r");
+    }
+
+    private function detectOutputEncoding(string $contents): string
+    {
+        return preg_match('//u', $contents) === 1 ? 'UTF-8' : 'Windows-1252';
     }
 }

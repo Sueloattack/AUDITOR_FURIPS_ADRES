@@ -18,11 +18,19 @@ final class FuripsPreviCorrector
     private const FURIPS2_COLUMN_COUNT = 9;
     private const FACTURA_FIELD_INDEX = 2;
     private const PEDIDO_FIELD_INDEX = 3;
+    private const FECHA_INGRESO_INDEX = 79;
+    private const HORA_INGRESO_INDEX = 80;
+    private const FECHA_EGRESO_INDEX = 81;
+    private const HORA_EGRESO_INDEX = 82;
+    private const DIAGNOSTICO_INGRESO_INDEX = 83;
+    private const CUPS_HOSPITALIZACION_INDEX = 37;
+    private const COMPLEJIDAD_INDEX = 38;
     private const CUPS_PRINCIPAL_INDEX = 39;
+    private const CUPS_SECUNDARIO_INDEX = 40;
     private const UCI_INDEX = 41;
     private const MEDICAL_REGISTRY_INDEX = 95;
 
-    /** @var array<string, array{pedido: string, numd_mprof: string, numr_mprof: string}|null> */
+    /** @var array<string, array{pedido: string, numd_mprof: string, numr_mprof: string, fech_ingre: string, hora_ingre: string, fech_egre: string}|null> */
     private array $medicalLookupCache = [];
 
     public function __construct(
@@ -121,6 +129,10 @@ final class FuripsPreviCorrector
             }
 
             foreach ($invoiceCorrections as $correction) {
+                if ($this->getTargetPlane($correction) !== $plane) {
+                    continue;
+                }
+
                 $applied = $this->applyCorrection($rows, $invoice, $plane, $correction);
                 $status = $applied ? 'corregido' : 'omitido';
                 $note = $applied ? ($correction['action_message'] ?? 'Correccion aplicada.') : ($correction['skip_message'] ?? 'Sin informacion suficiente para corregir automaticamente.');
@@ -135,7 +147,11 @@ final class FuripsPreviCorrector
                 }
             }
 
-            $outputZip->addFromString($entryName, $this->parser->render($rows));
+            if ($plane === '1') {
+                $this->applySupplementalFurips1Corrections($rows, $invoice);
+            }
+
+            $outputZip->addFromString($entryName, $this->parser->renderPreservingOriginal($rows, $content));
         }
 
         foreach ($correctionsByInvoice as $invoice => $invoiceCorrections) {
@@ -173,9 +189,10 @@ final class FuripsPreviCorrector
             'duracion_humana' => $this->humanDuration($durationSeconds),
             'fuente_consolidado' => $csvStoragePath !== null ? 'upload' : 'workspace',
             'motivos_soportados' => [
-                'Codigo CUPS del procedimiento quirurgico principal (40) fuera de tabla: se vacia el campo 40 de FURIPS1.',
+                'Codigo CUPS del procedimiento quirurgico principal (40) o secundario (41) fuera de tabla: se normaliza el bloque quirurgico en FURIPS1 dejando F1[37], F1[39] y F1[40] vacios, con F1[38]=1.',
                 'Se presto servicio UCI (42) vacio o no permitido: se fuerza 0 en el campo 42 de FURIPS1.',
                 'Numero de registro del medico (96) vacio o no permitido: se consulta Fox y se usa numr_mprof o, si esta vacio, numd_mprof.',
+                'Codigo de diagnostico principal de ingreso (84) con R501 fuera de tabla CIE10: se reemplaza por R509 en FURIPS1.',
                 'Otros motivos: se intenta inferencia segura con OpenAI usando esquemas FURIPS, el motivo del Consolidado y texto PDF si existe.',
             ],
         ];
@@ -213,7 +230,7 @@ final class FuripsPreviCorrector
 
         $headerMap = [];
         foreach ($header as $index => $column) {
-            $headerMap[trim((string) $column)] = $index;
+            $headerMap[$this->normalizeHumanText((string) $column)] = $index;
         }
 
         $invoiceIndex = $headerMap['NumeroFactura'] ?? null;
@@ -228,8 +245,8 @@ final class FuripsPreviCorrector
 
         while (($row = fgetcsv($handle, 0, ';')) !== false) {
             $invoice = strtoupper(trim((string) ($row[$invoiceIndex] ?? '')));
-            $detail = trim((string) ($row[$detailIndex] ?? ''));
-            $validation = strtoupper(trim((string) ($row[$validationIndex] ?? '')));
+            $detail = $this->normalizeHumanText((string) ($row[$detailIndex] ?? ''));
+            $validation = strtoupper($this->normalizeHumanText((string) ($row[$validationIndex] ?? '')));
             if ($invoice === '' || $detail === '') {
                 continue;
             }
@@ -251,16 +268,22 @@ final class FuripsPreviCorrector
      */
     private function buildCorrection(string $detail): array
     {
+        $detail = $this->normalizeHumanText($detail);
         $normalized = mb_strtolower($detail);
-        if (str_contains($normalized, 'codigo cups del procedimiento quirurgico principal') || str_contains($normalized, 'código cups del procedimiento quirúrgico principal')) {
+        if (preg_match('/c[oó]digo cups del procedimiento quir[uú]rgico\s+(principal|secundario)\s*\((40|41)\)/iu', $detail, $fieldMatches) === 1) {
             preg_match('/\[(?<code>[^\]]+)\],\s*no se encuentra dentro de la tabla de referencia CUPS/i', $detail, $matches);
 
+            $fieldPosition = (int) ($fieldMatches[2] ?? 40);
+            $fieldIndex = $fieldPosition === 41 ? self::CUPS_SECUNDARIO_INDEX : self::CUPS_PRINCIPAL_INDEX;
+            $fieldLabel = $fieldPosition === 41 ? 'secundario' : 'principal';
+
             return [
-                'rule' => 'cups_principal_invalido',
+                'rule' => 'cups_f1_invalido',
                 'message' => $detail,
                 'reference' => trim((string) ($matches['code'] ?? '')),
-                'action_message' => 'Se vacio el campo 40 (CUPS quirurgico principal) en FURIPS1.',
-                'skip_message' => 'No se encontro un CUPS principal coincidente para vaciar automaticamente.',
+                'field_index' => (string) $fieldIndex,
+                'action_message' => sprintf('Se vacio el campo %d (CUPS quirurgico %s) en FURIPS1.', $fieldPosition, $fieldLabel),
+                'skip_message' => sprintf('No se encontro un CUPS quirurgico %s coincidente para vaciar automaticamente.', $fieldLabel),
             ];
         }
 
@@ -284,6 +307,26 @@ final class FuripsPreviCorrector
             ];
         }
 
+        if (str_contains($normalized, 'fecha de egreso (82)')) {
+            return [
+                'rule' => 'fecha_egreso_fox',
+                'message' => $detail,
+                'reference' => '',
+                'action_message' => 'Se completo fecha y hora de egreso desde FoxPro usando FUSOAT.',
+                'skip_message' => 'No fue posible completar fecha y hora de egreso desde FoxPro.',
+            ];
+        }
+
+        if (str_contains($normalized, 'codigo de diagnostico principal de ingreso (84)') || str_contains($normalized, 'código de diagnóstico principal de ingreso (84)')) {
+            return [
+                'rule' => 'diagnostico_ingreso_r509',
+                'message' => $detail,
+                'reference' => 'R509',
+                'action_message' => 'Se reemplazo el diagnostico principal de ingreso por R509 en FURIPS1.',
+                'skip_message' => 'No fue posible reemplazar automaticamente el diagnostico principal de ingreso en FURIPS1.',
+            ];
+        }
+
         return [
             'rule' => 'ai_inference',
             'message' => $detail,
@@ -300,9 +343,11 @@ final class FuripsPreviCorrector
     private function applyCorrection(array &$rows, string $invoice, string $plane, array $correction): bool
     {
         return match ($correction['rule']) {
-            'cups_principal_invalido' => $plane === '1' ? $this->clearMainCups($rows, $invoice, $correction['reference']) : false,
+            'cups_f1_invalido' => $plane === '1' ? $this->clearCupsField($rows, $invoice, (int) ($correction['field_index'] ?? -1), $correction['reference']) : false,
             'uci_vacio' => $plane === '1' ? $this->setUciZero($rows, $invoice) : false,
             'registro_medico_fox' => $plane === '1' ? $this->setMedicalRegistryFromFox($rows, $invoice) : false,
+            'fecha_egreso_fox' => $plane === '1' ? $this->setDischargeDateFromFox($rows, $invoice) : false,
+            'diagnostico_ingreso_r509' => $plane === '1' ? $this->setPrimaryAdmissionDiagnosis($rows, $invoice, (string) ($correction['reference'] ?? 'R509')) : false,
             'ai_resolved' => $this->applyResolvedAiCorrection($rows, $invoice, $plane, $correction),
             default => false,
         };
@@ -429,26 +474,54 @@ final class FuripsPreviCorrector
     /**
      * @param array<int, array<int, string>> $rows
      */
-    private function clearMainCups(array &$rows, string $invoice, string $reference): bool
+    private function clearCupsField(array &$rows, string $invoice, int $fieldIndex, string $reference): bool
     {
+        if ($fieldIndex < 0) {
+            return false;
+        }
+
         $applied = false;
+        $surgicalIndexes = array_values(array_unique(array_filter([
+            self::CUPS_HOSPITALIZACION_INDEX,
+            self::CUPS_PRINCIPAL_INDEX,
+            self::CUPS_SECUNDARIO_INDEX,
+        ], static fn (int $index): bool => $index >= 0)));
 
         foreach ($rows as &$row) {
             if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
                 continue;
             }
 
-            $currentValue = trim($row[self::CUPS_PRINCIPAL_INDEX] ?? '');
-            if ($currentValue === '') {
+            $currentValue = trim($row[$fieldIndex] ?? '');
+            $referenceFound = $reference === '';
+            foreach ($surgicalIndexes as $surgicalIndex) {
+                if (strcasecmp(trim($row[$surgicalIndex] ?? ''), $reference) === 0) {
+                    $referenceFound = true;
+                    break;
+                }
+            }
+
+            if ($currentValue === '' && !$referenceFound) {
                 continue;
             }
 
-            if ($reference !== '' && strcasecmp($currentValue, $reference) !== 0) {
+            if (!$referenceFound) {
                 continue;
             }
 
-            $row[self::CUPS_PRINCIPAL_INDEX] = '';
-            $applied = true;
+            foreach ($surgicalIndexes as $surgicalIndex) {
+                if (trim($row[$surgicalIndex] ?? '') === '') {
+                    continue;
+                }
+
+                $row[$surgicalIndex] = '';
+                $applied = true;
+            }
+
+            if (($row[self::COMPLEJIDAD_INDEX] ?? '') !== '1') {
+                $row[self::COMPLEJIDAD_INDEX] = '1';
+                $applied = true;
+            }
         }
 
         return $applied;
@@ -512,7 +585,138 @@ final class FuripsPreviCorrector
     }
 
     /**
-     * @return array{pedido: string, numd_mprof: string, numr_mprof: string}|null
+     * @param array<int, array<int, string>> $rows
+     */
+    private function setDischargeDateFromFox(array &$rows, string $invoice): bool
+    {
+        return $this->fillDischargeDateFromFox($rows, $invoice, true);
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fillDischargeDateFromFox(array &$rows, string $invoice, bool $overwriteExisting): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            $currentDate = trim((string) ($row[self::FECHA_EGRESO_INDEX] ?? ''));
+            $currentTime = trim((string) ($row[self::HORA_EGRESO_INDEX] ?? ''));
+            if (!$overwriteExisting && $currentDate !== '' && $currentTime !== '') {
+                continue;
+            }
+
+            $pedido = trim((string) ($row[self::PEDIDO_FIELD_INDEX] ?? ''));
+            $foxData = $this->resolveMedicalProfessional($invoice, $pedido);
+            if ($foxData === null) {
+                continue;
+            }
+
+            $dateValue = $this->normalizeFoxDateValue((string) ($foxData['fech_egre'] ?? ''));
+            if ($dateValue === '') {
+                $dateValue = trim((string) ($row[self::FECHA_INGRESO_INDEX] ?? ''));
+                if ($dateValue === '') {
+                    $dateValue = $this->normalizeFoxDateValue((string) ($foxData['fech_ingre'] ?? ''));
+                }
+            }
+
+            $timeValue = trim((string) ($row[self::HORA_INGRESO_INDEX] ?? ''));
+            if ($timeValue === '') {
+                $timeValue = trim((string) ($foxData['hora_ingre'] ?? ''));
+            }
+            if ($dateValue === '' || $timeValue === '') {
+                continue;
+            }
+
+            if (($row[self::FECHA_EGRESO_INDEX] ?? '') !== $dateValue) {
+                $row[self::FECHA_EGRESO_INDEX] = $dateValue;
+                $applied = true;
+            }
+
+            if (($row[self::HORA_EGRESO_INDEX] ?? '') !== $timeValue) {
+                $row[self::HORA_EGRESO_INDEX] = $timeValue;
+                $applied = true;
+            }
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function setPrimaryAdmissionDiagnosis(array &$rows, string $invoice, string $replacement): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            if (($row[self::DIAGNOSTICO_INGRESO_INDEX] ?? '') === $replacement) {
+                continue;
+            }
+
+            $row[self::DIAGNOSTICO_INGRESO_INDEX] = $replacement;
+            $applied = true;
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function applySupplementalFurips1Corrections(array &$rows, string $invoice): void
+    {
+        $this->setMedicalRegistryFromFox($rows, $invoice);
+        $this->fillDischargeDateFromFox($rows, $invoice, false);
+    }
+
+    private function normalizeFoxDateValue(string $value): string
+    {
+        $normalized = trim($value);
+        if ($normalized === '') {
+            return '';
+        }
+
+        foreach (['12/30/1899', '30/12/1899', '1899-12-30'] as $sentinel) {
+            if (str_starts_with($normalized, $sentinel)) {
+                return '';
+            }
+        }
+
+        if (preg_match('/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+\d{2}:\d{2}:\d{2})?$/', $normalized, $matches) === 1) {
+            $first = (int) $matches[1];
+            $second = (int) $matches[2];
+            $year = (int) $matches[3];
+
+            if ($second > 12) {
+                return sprintf('%02d/%02d/%04d', $second, $first, $year);
+            }
+
+            if ($first > 12) {
+                return sprintf('%02d/%02d/%04d', $first, $second, $year);
+            }
+
+            return sprintf('%02d/%02d/%04d', $first, $second, $year);
+        }
+
+        try {
+            return (new \DateTimeImmutable($normalized))->format('d/m/Y');
+        } catch (\Exception) {
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @return array{pedido: string, numd_mprof: string, numr_mprof: string, fech_ingre: string, hora_ingre: string, fech_egre: string}|null
      */
     private function resolveMedicalProfessional(string $invoice, string $pedido): ?array
     {
@@ -681,14 +885,15 @@ final class FuripsPreviCorrector
      */
     private function writeReport(string $path, array $rows): void
     {
-        $handle = fopen($path, 'w');
+        $handle = fopen($path, 'wb');
         if ($handle === false) {
             throw new RuntimeException('No se pudo escribir el reporte de Furips Previ.');
         }
 
+        fwrite($handle, "\xEF\xBB\xBF");
         fputcsv($handle, ['factura', 'archivo', 'motivo', 'estado', 'observacion'], ';');
         foreach ($rows as $row) {
-            fputcsv($handle, $row, ';');
+            fputcsv($handle, array_map(fn (mixed $value): string => $this->normalizeHumanText((string) $value), $row), ';');
         }
 
         fclose($handle);
@@ -718,5 +923,49 @@ final class FuripsPreviCorrector
         $remaining = (int) round($seconds % 60);
 
         return sprintf('%d min %02d s', (int) $minutes, $remaining);
+    }
+
+    /**
+     * @param array<string, string> $correction
+     */
+    private function getTargetPlane(array $correction): string
+    {
+        if (isset($correction['target_plane'])) {
+            return $correction['target_plane'] === 'FURIPS2' ? '2' : '1';
+        }
+
+        return '1';
+    }
+
+    private function normalizeHumanText(string $value): string
+    {
+        $normalized = trim(str_replace("\xEF\xBB\xBF", '', $value));
+        if ($normalized === '') {
+            return '';
+        }
+
+        if (preg_match('//u', $normalized) !== 1) {
+            $converted = @iconv('Windows-1252', 'UTF-8//IGNORE', $normalized);
+            if (is_string($converted) && $converted !== '') {
+                $normalized = $converted;
+            }
+        }
+
+        if (str_contains($normalized, 'Ã') || str_contains($normalized, 'Â')) {
+            $candidate = @mb_convert_encoding($normalized, 'ISO-8859-1', 'UTF-8');
+            if (is_string($candidate)
+                && $candidate !== ''
+                && preg_match('//u', $candidate) === 1
+                && $this->countMojibakeMarkers($candidate) < $this->countMojibakeMarkers($normalized)) {
+                $normalized = $candidate;
+            }
+        }
+
+        return trim($normalized);
+    }
+
+    private function countMojibakeMarkers(string $value): int
+    {
+        return substr_count($value, 'Ã') + substr_count($value, 'Â');
     }
 }

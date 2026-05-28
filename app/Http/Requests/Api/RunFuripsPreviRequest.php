@@ -21,7 +21,7 @@ final class RunFuripsPreviRequest extends FormRequest
     {
         return [
             'furips_zip' => ['required', File::types(['zip'])],
-            'consolidado_csv' => ['nullable', File::types(['csv', 'txt'])],
+            'consolidado_csv' => ['required', File::types(['csv', 'txt'])],
             'facturas_pdf' => ['nullable', 'array'],
             'facturas_pdf.*' => ['file', File::types(['pdf'])],
         ];

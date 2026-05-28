@@ -17,7 +17,9 @@ final class RunFuripsPreviController extends Controller
     {
         $input = RunFuripsPreviInput::fromRequest($request->allFiles() + $request->validated());
 
-        if (config('queue.default') === 'sync') {
+        if (!$request->boolean('async')) {
+            @set_time_limit(0);
+
             return response()->json($useCase->handle($input));
         }
 

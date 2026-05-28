@@ -197,7 +197,7 @@ final class OpenAiPreviCorrectionAdvisor implements IntelligentPreviCorrectionAd
             return null;
         }
 
-        $replacementValue = trim((string) ($decoded['replacement_value'] ?? ''));
+        $replacementValue = $this->sanitizeReplacementValue((string) ($decoded['replacement_value'] ?? ''));
         $definition = $definitions[$fieldIndex];
 
         if (mb_strlen($replacementValue) > $definition->maxLength) {
@@ -229,6 +229,15 @@ final class OpenAiPreviCorrectionAdvisor implements IntelligentPreviCorrectionAd
         }
 
         return $sanitized;
+    }
+
+    private function sanitizeReplacementValue(string $value): string
+    {
+        $sanitized = trim(str_replace(["\r", "\n"], ' ', $value));
+        $sanitized = preg_replace('/^(?:["\']+)(.*?)(?:["\']+)$/u', '$1', $sanitized) ?? $sanitized;
+        $sanitized = preg_replace('/\s+/u', ' ', $sanitized) ?? $sanitized;
+
+        return trim($sanitized);
     }
 
     private function matchesFieldType(string $value, FieldDefinition $definition): bool

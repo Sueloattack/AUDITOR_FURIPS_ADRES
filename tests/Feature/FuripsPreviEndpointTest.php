@@ -101,6 +101,9 @@ final class FuripsPreviEndpointTest extends TestCase
                     'pedido' => '1172225',
                     'numd_mprof' => '65633479',
                     'numr_mprof' => '',
+                    'fech_ingre' => '',
+                    'hora_ingre' => '',
+                    'fech_egre' => '',
                 ];
             }
         });
@@ -140,6 +143,293 @@ final class FuripsPreviEndpointTest extends TestCase
         $this->assertNotFalse($contents);
         $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
         $this->assertSame('65633479', $rows[0][95] ?? null);
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_fills_discharge_date_and_time_from_fox_using_fech_egre_or_ingreso_fallback(): void
+    {
+        Storage::fake('local');
+
+        $this->app->instance(MedicalProfessionalLookup::class, new class implements MedicalProfessionalLookup {
+            public function findByInvoice(string $invoice, ?string $pedido = null): ?array
+            {
+                return match ($invoice) {
+                    'FECR361783' => [
+                        'pedido' => '1234567',
+                        'numd_mprof' => '',
+                        'numr_mprof' => '',
+                        'fech_ingre' => '03/09/2025',
+                        'hora_ingre' => '09:52',
+                        'fech_egre' => '12/30/1899 00:00:00',
+                    ],
+                    'FECR364107' => [
+                        'pedido' => '1234568',
+                        'numd_mprof' => '',
+                        'numr_mprof' => '',
+                        'fech_ingre' => '20/09/2025',
+                        'hora_ingre' => '16:44',
+                        'fech_egre' => '25/09/2025',
+                    ],
+                    default => null,
+                };
+            }
+        });
+
+        $furips1A = array_fill(0, 102, '');
+        $furips1A[2] = 'FECR361783';
+        $furips1A[3] = '1234567';
+        $furips1A[79] = '03/09/2025';
+        $furips1A[80] = '09:52';
+
+        $furips1B = array_fill(0, 102, '');
+        $furips1B[2] = 'FECR364107';
+        $furips1B[3] = '1234568';
+        $furips1B[79] = '20/09/2025';
+        $furips1B[80] = '16:44';
+
+        $zipBinary = $this->buildZip([
+            'FECR361783_FURIPS1.txt' => implode(',', $furips1A) . PHP_EOL,
+            'FECR361783_FURIPS2.txt' => 'FECR361783,1234567,2,39143,PROC,1,100,100,100' . PHP_EOL,
+            'FECR364107_FURIPS1.txt' => implode(',', $furips1B) . PHP_EOL,
+            'FECR364107_FURIPS2.txt' => 'FECR364107,1234568,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '26/05/2026 13:33;800209891;Clinica;FECR361783;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;[Fecha de egreso (82)] es campo vacío o no permitido.;',
+            '26/05/2026 13:36;800209891;Clinica;FECR364107;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;[Fecha de egreso (82)] es campo vacío o no permitido.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 2)
+            ->assertJsonPath('result.motivos_corregidos', 2)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+
+        $contentsA = $zip->getFromName('FECR361783_FURIPS1.txt');
+        $this->assertNotFalse($contentsA);
+        $rowsA = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contentsA)) ?: [])));
+        $this->assertSame('03/09/2025', $rowsA[0][81] ?? null);
+        $this->assertSame('09:52', $rowsA[0][82] ?? null);
+
+        $contentsB = $zip->getFromName('FECR364107_FURIPS1.txt');
+        $this->assertNotFalse($contentsB);
+        $rowsB = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contentsB)) ?: [])));
+        $this->assertSame('25/09/2025', $rowsB[0][81] ?? null);
+        $this->assertSame('16:44', $rowsB[0][82] ?? null);
+
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_applies_supplemental_fox_fixes_for_touched_invoices(): void
+    {
+        Storage::fake('local');
+
+        $this->app->instance(MedicalProfessionalLookup::class, new class implements MedicalProfessionalLookup {
+            public function findByInvoice(string $invoice, ?string $pedido = null): ?array
+            {
+                return match ($invoice) {
+                    'FECR361783' => [
+                        'pedido' => '1171744',
+                        'numd_mprof' => '12345678',
+                        'numr_mprof' => '',
+                        'fech_ingre' => '03/09/2025',
+                        'hora_ingre' => '09:52',
+                        'fech_egre' => '12/30/1899 00:00:00',
+                    ],
+                    'FERR2703' => [
+                        'pedido' => '1080615',
+                        'numd_mprof' => '6476',
+                        'numr_mprof' => '',
+                        'fech_ingre' => '06/08/2024',
+                        'hora_ingre' => '08:16',
+                        'fech_egre' => '',
+                    ],
+                    default => null,
+                };
+            }
+        });
+
+        $furips1A = array_fill(0, 102, '');
+        $furips1A[2] = 'FECR361783';
+        $furips1A[3] = '1171744';
+        $furips1A[79] = '03/09/2025';
+        $furips1A[80] = '09:52';
+        $furips1A[95] = '';
+
+        $furips1B = array_fill(0, 102, '');
+        $furips1B[2] = 'FERR2703';
+        $furips1B[3] = '1080615';
+        $furips1B[41] = '';
+        $furips1B[79] = '06/08/2024';
+        $furips1B[80] = '08:16';
+        $furips1B[95] = '6476';
+
+        $zipBinary = $this->buildZip([
+            'FECR361783_FURIPS1.txt' => implode(',', $furips1A) . PHP_EOL,
+            'FECR361783_FURIPS2.txt' => 'FECR361783,1171744,2,39143,PROC,1,100,100,100' . PHP_EOL,
+            'FERR2703_FURIPS1.txt' => implode(',', $furips1B) . PHP_EOL,
+            'FERR2703_FURIPS2.txt' => 'FERR2703,1080615,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '28/05/2026 12:18;800209891;Clinica;FECR361783;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;[Fecha de egreso (82)] es campo vacío o no permitido.;',
+            '28/05/2026 12:18;800209891;Clinica;FERR2703;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;[Se prestó servicio UCI (42)] es campo vacío o no permitido.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 2)
+            ->assertJsonPath('result.motivos_corregidos', 2)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+
+        $contentsA = $zip->getFromName('FECR361783_FURIPS1.txt');
+        $this->assertNotFalse($contentsA);
+        $rowsA = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contentsA)) ?: [])));
+        $this->assertSame('03/09/2025', $rowsA[0][81] ?? null);
+        $this->assertSame('09:52', $rowsA[0][82] ?? null);
+        $this->assertSame('12345678', $rowsA[0][95] ?? null);
+
+        $contentsB = $zip->getFromName('FERR2703_FURIPS1.txt');
+        $this->assertNotFalse($contentsB);
+        $rowsB = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contentsB)) ?: [])));
+        $this->assertSame('0', $rowsB[0][41] ?? null);
+        $this->assertSame('06/08/2024', $rowsB[0][81] ?? null);
+        $this->assertSame('08:16', $rowsB[0][82] ?? null);
+
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_preserves_furips_ingreso_date_when_fox_fallback_is_ambiguous(): void
+    {
+        Storage::fake('local');
+
+        $this->app->instance(MedicalProfessionalLookup::class, new class implements MedicalProfessionalLookup {
+            public function findByInvoice(string $invoice, ?string $pedido = null): ?array
+            {
+                if ($invoice !== 'FERR2703') {
+                    return null;
+                }
+
+                return [
+                    'pedido' => '1080615',
+                    'numd_mprof' => '6476',
+                    'numr_mprof' => '',
+                    'fech_ingre' => '08/06/2024',
+                    'hora_ingre' => '08:16',
+                    'fech_egre' => '',
+                ];
+            }
+        });
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FERR2703';
+        $furips1[3] = '1080615';
+        $furips1[41] = '';
+        $furips1[79] = '06/08/2024';
+        $furips1[80] = '08:16';
+
+        $zipBinary = $this->buildZip([
+            'FERR2703_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FERR2703_FURIPS2.txt' => 'FERR2703,1080615,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '28/05/2026 12:18;800209891;Clinica;FERR2703;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;[Fecha de egreso (82)] es campo vacío o no permitido.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+
+        $contents = $zip->getFromName('FERR2703_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('06/08/2024', $rows[0][79] ?? null);
+        $this->assertSame('06/08/2024', $rows[0][81] ?? null);
+        $this->assertSame('08:16', $rows[0][82] ?? null);
+
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_replaces_r501_with_r509_for_primary_admission_diagnosis(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FECR365014';
+        $furips1[3] = '1172000';
+        $furips1[83] = 'R501';
+
+        $zipBinary = $this->buildZip([
+            'FECR365014_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FECR365014_FURIPS2.txt' => 'FECR365014,1172000,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '28/05/2026 12:18;800209891;Clinica;FECR365014;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El [Código de diagnóstico principal de ingreso (84)] [R501], no se encuentra dentro de la tabla de referencia CIE10.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+
+        $contents = $zip->getFromName('FECR365014_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('R509', $rows[0][83] ?? null);
+
         $zip->close();
     }
 
@@ -205,6 +495,161 @@ final class FuripsPreviEndpointTest extends TestCase
         $this->assertNotFalse($contents);
         $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
         $this->assertSame('CC', $rows[0][93] ?? null);
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_clears_secondary_cups_and_preserves_plain_text_without_csv_quotes(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FECR238036';
+        $furips1[7] = 'MARIA';
+        $furips1[8] = 'DEL ROSARIO';
+        $furips1[37] = '129A02';
+        $furips1[39] = '795604';
+        $furips1[40] = '890701';
+
+        $zipBinary = $this->buildZip([
+            'FECR238036_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FECR238036_FURIPS2.txt' => 'FECR238036,1,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '27/05/2026 19:14;800209891;Clinica;FECR238036;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El [Código CUPS del procedimiento quirúrgico secundario (41)] [890701], no se encuentra dentro de la tabla de referencia CUPS.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+        $reportPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/reporte_previ_' . $jobId . '.csv');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+        $contents = $zip->getFromName('FECR238036_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $this->assertStringNotContainsString('"DEL ROSARIO"', (string) $contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('', $rows[0][37] ?? null);
+        $this->assertSame('1', $rows[0][38] ?? null);
+        $this->assertSame('', $rows[0][39] ?? null);
+        $this->assertSame('', $rows[0][40] ?? null);
+        $zip->close();
+
+        $report = file_get_contents($reportPath);
+        $this->assertNotFalse($report);
+        $this->assertStringContainsString('Código CUPS del procedimiento quirúrgico secundario', (string) $report);
+        $this->assertStringNotContainsString('CÃ', (string) $report);
+    }
+
+    public function test_previ_endpoint_clears_both_cups_fields_when_same_invalid_code_is_duplicated(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FECR369826';
+        $furips1[37] = '883522';
+        $furips1[38] = '3';
+        $furips1[39] = '883522';
+        $furips1[40] = '883522';
+        $furips1[41] = '0';
+
+        $zipBinary = $this->buildZip([
+            'FECR369826_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FECR369826_FURIPS2.txt' => 'FECR369826,1235672,730010082601,PROC,1,100,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '27/05/2026 19:14;800209891;Clinica;FECR369826;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El [Código CUPS del procedimiento quirúrgico principal (40)] [883522], no se encuentra dentro de la tabla de referencia CUPS.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+        $contents = $zip->getFromName('FECR369826_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('', $rows[0][37] ?? null);
+        $this->assertSame('1', $rows[0][38] ?? null);
+        $this->assertSame('', $rows[0][39] ?? null);
+        $this->assertSame('', $rows[0][40] ?? null);
+        $this->assertSame('0', $rows[0][41] ?? null);
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_normalizes_full_surgical_block_for_invalid_primary_cups(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'COEX17189';
+        $furips1[37] = '890701';
+        $furips1[38] = '2';
+        $furips1[39] = '873210';
+        $furips1[40] = '873208';
+        $furips1[41] = '0';
+        $furips1[42] = '0';
+
+        $zipBinary = $this->buildZip([
+            'COEX17189_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'COEX17189_FURIPS2.txt' => 'COEX17189,1222001,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '27/05/2026 11:57;800209891;Clinica;COEX17189;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El [Código CUPS del procedimiento quirúrgico principal (40)] [873210], no se encuentra dentro de la tabla de referencia CUPS.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+        $contents = $zip->getFromName('COEX17189_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('', $rows[0][37] ?? null);
+        $this->assertSame('1', $rows[0][38] ?? null);
+        $this->assertSame('', $rows[0][39] ?? null);
+        $this->assertSame('', $rows[0][40] ?? null);
+        $this->assertSame('0', $rows[0][41] ?? null);
+        $this->assertSame('0', $rows[0][42] ?? null);
         $zip->close();
     }
 

@@ -63,8 +63,8 @@
             </div>
         </div>
         <div class="flex items-center gap-3 flex-wrap justify-end">
-            <a href="{{ $currentBaseUrl }}/api/status" class="px-3 py-1.5 rounded-lg glass text-slate-200 hover:text-white text-sm font-medium transition-all">/api/status</a>
-            <a href="{{ $currentBaseUrl }}/api/jobs" class="px-3 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all">Jobs</a>
+            <a href="{{ $apiBaseUrl }}/status" class="px-3 py-1.5 rounded-lg glass text-slate-200 hover:text-white text-sm font-medium transition-all">/api/status</a>
+            <a href="{{ $apiBaseUrl }}/jobs" class="px-3 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all">Jobs</a>
             <button id="btn-test-db" onclick="testDB()" class="flex items-center gap-2 px-3 py-1.5 rounded-lg glass text-slate-300 hover:text-white text-sm font-medium transition-all hover:border-slate-600">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582 4 8 4"/></svg>
                 Probar BD
@@ -286,7 +286,36 @@
     <div id="tab-previ" class="hidden">
         <div class="text-center space-y-3 py-4">
             <h3 class="text-2xl font-bold bg-gradient-to-r from-amber-300 via-orange-300 to-rose-300 bg-clip-text text-transparent">Furips Previ · Correccion guiada por Consolidado</h3>
-            <p class="text-slate-400 text-sm max-w-3xl mx-auto leading-relaxed">Sube un ZIP con tus pares <span class="font-mono text-slate-200">*_FURIPS1.txt</span> y <span class="font-mono text-slate-200">*_FURIPS2.txt</span>. El motor aplicara las correcciones soportadas desde <span class="font-mono text-slate-200">Consolidado.csv</span> y omitira los motivos que aun requieren inferencia adicional.</p>
+            <p class="text-slate-400 text-sm max-w-3xl mx-auto leading-relaxed">Sube un ZIP con tus pares <span class="font-mono text-slate-200">*_FURIPS1.txt</span> y <span class="font-mono text-slate-200">*_FURIPS2.txt</span> junto con el <span class="font-mono text-slate-200">Consolidado.csv</span> del mismo cargue. Esta pantalla solo corre con esos dos archivos, no usa PDFs y ya no cae al <span class="font-mono text-slate-200">Consolidado.csv</span> de la raiz.</p>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
+            <div class="glass rounded-2xl p-5 border border-amber-500/20 space-y-3">
+                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">Flujo exacto</p>
+                <ol class="space-y-2 text-sm text-slate-300 list-decimal list-inside">
+                    <li>Carga el ZIP del lote que quieres corregir.</li>
+                    <li>Carga el <span class="font-mono text-slate-200">Consolidado.csv</span> del mismo envio.</li>
+                    <li>Procesa, revisa el log y descarga el ZIP corregido con su reporte.</li>
+                </ol>
+            </div>
+            <div class="glass rounded-2xl p-5 border border-emerald-500/20 space-y-3">
+                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">Reglas activas hoy</p>
+                <ul class="space-y-2 text-sm text-slate-300 list-disc list-inside">
+                    <li>CUPS quirurgico invalido: normaliza el bloque y fija <span class="font-mono text-slate-200">F1[38]=1</span>.</li>
+                    <li>UCI vacio: fuerza <span class="font-mono text-slate-200">0</span>.</li>
+                    <li>Registro medico vacio: consulta Fox.</li>
+                    <li>Fecha de egreso: si Fox no trae egreso usable, copia la misma fecha/hora de ingreso del FURIPS.</li>
+                    <li><span class="font-mono text-slate-200">R501</span> en diagnostico principal de ingreso se reemplaza por <span class="font-mono text-slate-200">R509</span>.</li>
+                </ul>
+            </div>
+            <div class="glass rounded-2xl p-5 border border-rose-500/20 space-y-3">
+                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-rose-300">Condiciones de prueba</p>
+                <ul class="space-y-2 text-sm text-slate-300 list-disc list-inside">
+                    <li>El ZIP y el Consolidado deben corresponder al mismo cargue.</li>
+                    <li>Los motivos no soportados se reportan como omitidos; no se inventan cambios.</li>
+                    <li>El resultado correcto siempre se valida descargando el ZIP corregido y el reporte Previ del mismo job.</li>
+                </ul>
+            </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -297,17 +326,39 @@
             </div>
 
             <div class="glass rounded-2xl p-5 space-y-3">
-                <div class="flex items-center gap-2 mb-1"><div class="w-8 h-8 rounded-lg bg-rose-600/20 flex items-center justify-center"><svg class="w-4 h-4 text-rose-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div><div><h3 class="text-sm font-semibold text-white">Consolidado.csv</h3><p class="text-xs text-slate-500">Opcional · si no lo subes, se usa el de la raiz</p></div></div>
+                <div class="flex items-center gap-2 mb-1"><div class="w-8 h-8 rounded-lg bg-rose-600/20 flex items-center justify-center"><svg class="w-4 h-4 text-rose-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div><div><h3 class="text-sm font-semibold text-white">Consolidado.csv</h3><p class="text-xs text-rose-300">Requerido · debe corresponder al mismo lote</p></div></div>
                 <div id="dz-previ-csv" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-previ-csv').click()" ondragover="dragOver(event,'dz-previ-csv')" ondragleave="dragLeave('dz-previ-csv')" ondrop="dropFile(event,'dz-previ-csv','file-previ-csv')"><svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg><p id="label-previ-csv" class="text-xs text-slate-500">Arrastra o haz clic</p><p class="text-xs text-slate-600 mt-1">.csv</p></div>
                 <input id="file-previ-csv" type="file" accept=".csv,.txt" class="hidden" onchange="onFileSelectedPrevi(this, 'dz-previ-csv', 'label-previ-csv')"/>
             </div>
         </div>
 
-        <div class="glass rounded-2xl p-5 mt-4 space-y-3">
-            <h3 class="text-sm font-semibold text-white">Alcance actual del MVP</h3>
+        <div class="glass rounded-2xl p-5 mt-4 space-y-4 border border-amber-500/20">
+            <div class="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                <div>
+                    <h3 class="text-sm font-semibold text-white">Normalizacion quirurgica aplicada por Previ</h3>
+                    <p class="text-xs text-slate-400 mt-1 max-w-3xl">Si el Consolidado reporta un CUPS quirurgico invalido en <span class="font-mono text-slate-200">(40)</span> o <span class="font-mono text-slate-200">(41)</span>, el motor normaliza el bloque quirurgico dejando vacios <span class="font-mono text-slate-200">F1[37]</span>, <span class="font-mono text-slate-200">F1[39]</span> y <span class="font-mono text-slate-200">F1[40]</span>, y fija <span class="font-mono text-slate-200">F1[38]</span> en <span class="font-mono text-slate-200">1</span>. Conserva UCI y dias UCI.</p>
+                </div>
+                <div id="previ-ready-hint" class="text-xs font-semibold tracking-[0.16em] uppercase text-rose-300">Carga ZIP + Consolidado</div>
+            </div>
+
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div class="rounded-2xl border border-rose-500/20 bg-rose-950/20 p-4 space-y-2">
+                    <p class="text-xs font-semibold uppercase tracking-[0.18em] text-rose-300">Antes del ajuste</p>
+                    <p class="text-xs text-slate-400">Ejemplo bloqueado por plataforma:</p>
+                    <div class="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-3 font-mono text-xs text-rose-100 break-all">...,0,883522,1,883522,883522,0,0,CC</div>
+                </div>
+                <div class="rounded-2xl border border-emerald-500/20 bg-emerald-950/20 p-4 space-y-2">
+                    <p class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">Despues del ajuste</p>
+                    <p class="text-xs text-slate-400">Patron esperado cuando el mismo CUPS invalido se repite:</p>
+                    <div class="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-3 font-mono text-xs text-emerald-100 break-all">...,0,,1,,,0,0,CC</div>
+                </div>
+            </div>
+
             <ul class="space-y-2 text-sm text-slate-300 list-disc list-inside">
-                <li>Corrige CUPS quirurgico principal invalido vaciando el campo 40 de FURIPS1.</li>
-                <li>Corrige servicio UCI vacio o no permitido forzando <span class="font-mono text-slate-200">0</span> en el campo 42 de FURIPS1.</li>
+                <li>Corrige CUPS quirurgico invalido dejando el tramo quirurgico en el patron <span class="font-mono text-slate-200">...,0,,1,,,0,0,CC</span>.</li>
+                <li>Corrige servicio UCI vacio o no permitido forzando <span class="font-mono text-slate-200">0</span> en el indicador de UCI.</li>
+                <li>Completa registro medico desde Fox y rellena fecha/hora de egreso sin invertir una fecha ya valida del FURIPS.</li>
+                <li>Cuando el motivo sea diagnostico principal de ingreso <span class="font-mono text-slate-200">R501</span>, lo reemplaza por <span class="font-mono text-slate-200">R509</span>.</li>
                 <li>Reporta y omite los motivos todavia no soportados automaticamente.</li>
             </ul>
         </div>
@@ -316,7 +367,7 @@
 
         <div id="section-previ-console" class="hidden fade-in mt-6"><div class="glass rounded-2xl overflow-hidden"><div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between"><div class="flex items-center gap-3"><div class="flex gap-1.5"><span class="w-3 h-3 rounded-full bg-red-500/70"></span><span class="w-3 h-3 rounded-full bg-yellow-500/70"></span><span class="w-3 h-3 rounded-full bg-green-500/70"></span></div><span class="text-xs font-medium text-slate-400 font-mono">Furips Previ · Log en tiempo real</span></div><div id="previ-console-badge" class="flex items-center gap-1.5 text-xs text-amber-300 font-medium"><span id="previ-running-dot" class="w-2 h-2 rounded-full bg-amber-300 pulse-ring"></span>Corrigiendo...</div></div><div id="previ-console-log" class="console p-5 h-80 overflow-y-auto space-y-0.5"></div></div></div>
 
-        <div id="section-previ-results" class="hidden fade-in mt-6"><div class="glass rounded-2xl p-6 space-y-6"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center"><svg class="w-6 h-6 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg></div><div><h3 class="text-lg font-bold text-white">Furips Previ completado</h3><p id="previ-result-sub" class="text-xs text-slate-400"></p></div></div><div id="previ-stats-grid" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3"></div><div class="flex flex-wrap gap-3"><button id="btn-dl-previ-zip" onclick="descargarPrevi('furips_previ_zip')" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar ZIP corregido</button><button id="btn-dl-previ-report" onclick="descargarPrevi('previ_report')" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar reporte Previ</button><button onclick="resetearPrevi()" class="flex items-center gap-2 px-5 py-3 rounded-xl glass hover:bg-slate-700 text-slate-300 font-semibold text-sm transition-all">Nuevo lote</button></div></div></div>
+        <div id="section-previ-results" class="hidden fade-in mt-6"><div class="glass rounded-2xl p-6 space-y-6"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center"><svg class="w-6 h-6 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg></div><div><h3 class="text-lg font-bold text-white">Furips Previ completado</h3><p id="previ-result-sub" class="text-xs text-slate-400"></p></div></div><div id="previ-stats-grid" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3"></div><div id="previ-supported-rules" class="rounded-2xl border border-slate-800 bg-slate-950/40 p-4 space-y-3 hidden"><div><p class="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">Reglas confirmadas por el backend</p><p class="text-xs text-slate-500 mt-1">Este bloque sale del resultado real del job para que puedas contrastar la prueba con el motor activo.</p></div><ul id="previ-supported-rules-list" class="space-y-2 text-sm text-slate-300 list-disc list-inside"></ul></div><div class="flex flex-wrap gap-3"><button id="btn-dl-previ-zip" onclick="descargarPrevi('furips_previ_zip')" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar ZIP corregido</button><button id="btn-dl-previ-report" onclick="descargarPrevi('previ_report')" class="flex items-center gap-2 px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-sm transition-all shadow-lg">Descargar reporte Previ</button><button onclick="resetearPrevi()" class="flex items-center gap-2 px-5 py-3 rounded-xl glass hover:bg-slate-700 text-slate-300 font-semibold text-sm transition-all">Nuevo lote</button></div></div></div>
     </div>
 
     <section class="grid grid-cols-1 xl:grid-cols-[1.1fr,0.9fr] gap-6">
@@ -327,7 +378,7 @@
                     <thead class="text-xs uppercase tracking-[0.18em] text-slate-400"><tr><th class="pb-3 pr-4">Metodo</th><th class="pb-3 pr-4">Ruta</th><th class="pb-3">Uso</th></tr></thead>
                     <tbody>
                         @foreach ($apiEndpoints as $endpoint)
-                            <tr class="border-t border-slate-800/80"><td class="py-3 pr-4 text-cyan-200 font-mono">{{ $endpoint['method'] }}</td><td class="py-3 pr-4"><a class="text-slate-200 hover:text-white" href="{{ $currentBaseUrl . $endpoint['path'] }}">{{ $endpoint['path'] }}</a></td><td class="py-3 text-slate-400">{{ $endpoint['description'] }}</td></tr>
+                            <tr class="border-t border-slate-800/80"><td class="py-3 pr-4 text-cyan-200 font-mono">{{ $endpoint['method'] }}</td><td class="py-3 pr-4"><a class="text-slate-200 hover:text-white" href="{{ $apiBaseUrl . preg_replace('#^/api#', '', $endpoint['path']) }}">{{ $endpoint['path'] }}</a></td><td class="py-3 text-slate-400">{{ $endpoint['description'] }}</td></tr>
                         @endforeach
                     </tbody>
                 </table>
@@ -348,6 +399,8 @@
 <div id="toast" class="fixed bottom-6 right-6 z-50 hidden"><div id="toast-inner" class="px-4 py-3 rounded-xl glass text-sm font-medium shadow-2xl flex items-center gap-2 fade-in"></div></div>
 
 <script>
+    const API_BASE_URL = @json($apiBaseUrl);
+
     let currentJobId = null;
     let sseSource = null;
     let uploadedFiles = { furips1: false, furips2: false, excel: false, pdf: false };
@@ -446,7 +499,7 @@
         btn.disabled = true;
         btn.textContent = 'Probando...';
         try {
-            const res = await fetch('/api/test-db');
+            const res = await fetch(`${API_BASE_URL}/test-db`);
             const data = await res.json();
             const dot = status.querySelector('span:first-child');
             const lbl = status.querySelector('span:last-child');
@@ -479,10 +532,10 @@
         const facturasObjetivo = obtenerFacturasObjetivo();
         if (facturasObjetivo.length) formData.append('facturas_objetivo', facturasObjetivo.join('\n'));
         const pdfFiles = document.getElementById('file-pdf').files;
-        for (let i = 0; i < pdfFiles.length; i++) formData.append('facturas_pdf', pdfFiles[i]);
+        for (let i = 0; i < pdfFiles.length; i++) formData.append('facturas_pdf[]', pdfFiles[i]);
         let uploadRes;
         try {
-            const res = await fetch('/api/upload', { method: 'POST', body: formData });
+            const res = await fetch(`${API_BASE_URL}/upload`, { method: 'POST', body: formData });
             uploadRes = await res.json();
         } catch (e) {
             mostrarError('Error al subir los archivos: ' + e.message);
@@ -510,7 +563,7 @@
         document.getElementById('console-log').innerHTML = '';
         progressLogSeen = new Set();
         setStep(2);
-        const res = await fetch(`/api/reacondicionar/${currentJobId}`, {
+        const res = await fetch(`${API_BASE_URL}/reacondicionar/${currentJobId}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ facturas_objetivo: obtenerFacturasObjetivo() }),
@@ -531,7 +584,7 @@
         btnAud.disabled = true; btnAud.textContent = 'Auditando...';
         const badge = document.getElementById('console-badge');
         if (badge) badge.innerHTML = `<span id="running-dot" class="w-2 h-2 rounded-full bg-blue-400 pulse-ring"></span>Auditando + post-auditoria...`;
-        const procRes = await fetch(`/api/process/${currentJobId}`, { method: 'POST' });
+        const procRes = await fetch(`${API_BASE_URL}/process/${currentJobId}`, { method: 'POST' });
         const procData = await procRes.json();
         if (!procData.ok) { mostrarError(procData.error || 'Error al iniciar auditoria'); resetearBtn(); return; }
         if (procData.mensaje) toast(procData.mensaje, 'info');
@@ -540,7 +593,7 @@
 
     function escucharProgreso(jobId, etapa) {
         if (sseSource) sseSource.close();
-        sseSource = new EventSource(`/api/progress/${jobId}`);
+        sseSource = new EventSource(`${API_BASE_URL}/progress/${jobId}`);
         const consoleEl = document.getElementById('console-log');
         sseSource.onmessage = function(e) {
             const data = JSON.parse(e.data);
@@ -620,7 +673,7 @@
     async function descargar(tipo) {
         if (!currentJobId) { toast('No hay un proceso disponible para descargar.', 'error'); return; }
         try {
-            const response = await fetch(`/api/download/${currentJobId}/${tipo}`);
+            const response = await fetch(`${API_BASE_URL}/download/${currentJobId}/${tipo}`);
             if (!response.ok) {
                 let mensaje = 'No fue posible descargar el archivo.';
                 const contentType = response.headers.get('Content-Type') || '';
@@ -710,18 +763,43 @@
         lbl.classList.remove('text-slate-500'); lbl.classList.add('text-emerald-400', 'font-medium');
         if (dzId === 'dz-previ-zip') previUploaded.zip = true;
         if (dzId === 'dz-previ-csv') previUploaded.csv = true;
-        document.getElementById('btn-previ').disabled = !previUploaded.zip;
+        actualizarEstadoPrevi();
+    }
+
+    function actualizarEstadoPrevi() {
+        const ready = previUploaded.zip && previUploaded.csv;
+        const btn = document.getElementById('btn-previ');
+        const hint = document.getElementById('previ-ready-hint');
+        if (btn) btn.disabled = !ready;
+        if (hint) {
+            hint.textContent = ready ? 'Lote listo para procesar' : 'Carga ZIP + Consolidado';
+            hint.className = ready
+                ? 'text-xs font-semibold tracking-[0.16em] uppercase text-emerald-300'
+                : 'text-xs font-semibold tracking-[0.16em] uppercase text-rose-300';
+        }
     }
 
     async function iniciarPrevi() {
         const btn = document.getElementById('btn-previ'); btn.disabled = true; btn.textContent = 'Procesando...';
-        const formData = new FormData();
-        formData.append('furips_zip', document.getElementById('file-previ-zip').files[0]);
+        const zipFile = document.getElementById('file-previ-zip').files[0];
         const csvFile = document.getElementById('file-previ-csv').files[0];
-        if (csvFile) formData.append('consolidado_csv', csvFile);
+        if (!zipFile) {
+            toast('Debes subir el ZIP del lote antes de procesar Furips Previ.', 'error');
+            resetearBtnPrevi();
+            return;
+        }
+        if (!csvFile) {
+            toast('Debes subir el Consolidado.csv del mismo cargue antes de procesar Furips Previ.', 'error');
+            resetearBtnPrevi();
+            return;
+        }
+        resetearEstadoVisualPreviEnProceso();
+        const formData = new FormData();
+        formData.append('furips_zip', zipFile);
+        formData.append('consolidado_csv', csvFile);
         let uploadRes;
         try {
-            const res = await fetch('/api/previ', { method: 'POST', body: formData });
+            const res = await fetch(`${API_BASE_URL}/previ`, { method: 'POST', body: formData });
             uploadRes = await res.json();
         } catch (e) { toast('Error al iniciar Furips Previ: ' + e.message, 'error'); resetearBtnPrevi(); return; }
         if (!uploadRes.ok) { toast(uploadRes.error || 'Error al iniciar Furips Previ', 'error'); resetearBtnPrevi(); return; }
@@ -733,7 +811,7 @@
 
     function escucharProgresoPrevi(jobId) {
         if (previSseSource) previSseSource.close();
-        previSseSource = new EventSource('/api/progress/' + jobId);
+        previSseSource = new EventSource(`${API_BASE_URL}/progress/${jobId}`);
         const consoleEl = document.getElementById('previ-console-log');
         previSseSource.onmessage = function(e) {
             const data = JSON.parse(e.data);
@@ -754,11 +832,14 @@
                 resetearBtnPrevi();
             }
         };
+        previSseSource.onerror = function() {
+            if (previSseSource) previSseSource.close();
+        };
     }
 
     function mostrarResultadosPrevi(result) {
         document.getElementById('section-previ-results').classList.remove('hidden');
-        document.getElementById('previ-result-sub').textContent = result.duracion_humana ? 'Procesado en ' + result.duracion_humana : '';
+        document.getElementById('previ-result-sub').textContent = result.duracion_humana ? 'Procesado en ' + result.duracion_humana + ' con ZIP y Consolidado del mismo job.' : 'Lote procesado con archivos del mismo job.';
         const grid = document.getElementById('previ-stats-grid'); grid.innerHTML = '';
         const items = [
             { label: 'Facturas en ZIP', value: result.facturas_en_zip || 0, icon: 'ZIP' },
@@ -769,30 +850,67 @@
             { label: 'Fuente CSV', value: result.fuente_consolidado || '-', icon: 'SRC' },
         ];
         items.forEach(item => { grid.innerHTML += `<div class="stat-card rounded-xl p-4 border border-slate-700/50"><p class="text-xs mb-2 text-amber-300 font-semibold uppercase tracking-[0.16em]">${item.icon}</p><p class="text-2xl font-bold text-white">${item.value}</p><p class="text-xs text-slate-400 font-medium">${item.label}</p></div>`; });
+        const rulesWrap = document.getElementById('previ-supported-rules');
+        const rulesList = document.getElementById('previ-supported-rules-list');
+        if (rulesWrap && rulesList) {
+            const supported = Array.isArray(result.motivos_soportados) ? result.motivos_soportados : [];
+            rulesList.innerHTML = '';
+            if (supported.length > 0) {
+                supported.forEach(rule => {
+                    const li = document.createElement('li');
+                    li.textContent = rule;
+                    rulesList.appendChild(li);
+                });
+                rulesWrap.classList.remove('hidden');
+            } else {
+                rulesWrap.classList.add('hidden');
+            }
+        }
         toast('Furips Previ completado', 'success');
+    }
+
+    function resetearEstadoVisualPreviEnProceso() {
+        const dot = document.getElementById('previ-running-dot');
+        const badge = document.getElementById('previ-console-badge');
+        const rulesWrap = document.getElementById('previ-supported-rules');
+        const rulesList = document.getElementById('previ-supported-rules-list');
+        if (dot) {
+            dot.className = 'w-2 h-2 rounded-full bg-amber-300 pulse-ring';
+        }
+        if (badge) {
+            badge.innerHTML = '<span id="previ-running-dot" class="w-2 h-2 rounded-full bg-amber-300 pulse-ring"></span>Corrigiendo...';
+        }
+        if (rulesList) rulesList.innerHTML = '';
+        if (rulesWrap) rulesWrap.classList.add('hidden');
     }
 
     async function descargarPrevi(tipo) {
         if (!previJobId) { toast('No hay lote Furips Previ disponible', 'error'); return; }
         try {
-            const response = await fetch('/api/download/' + previJobId + '/' + tipo);
+            const response = await fetch(`${API_BASE_URL}/download/${previJobId}/${tipo}`);
             if (!response.ok) throw new Error('No fue posible descargar el archivo.');
             const blob = await response.blob(); const nombre = _nombreDescargaDesdeHeaders(response.headers, tipo + '_' + previJobId); const url = window.URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); window.URL.revokeObjectURL(url);
         } catch (e) { toast('Error al descargar Furips Previ: ' + e.message, 'error'); }
     }
 
     function resetearBtnPrevi() {
-        const btn = document.getElementById('btn-previ'); btn.disabled = !previUploaded.zip; btn.textContent = 'Procesar Furips Previ';
+        const btn = document.getElementById('btn-previ');
+        if (btn) btn.textContent = 'Procesar Furips Previ';
+        actualizarEstadoPrevi();
     }
 
     function resetearPrevi() {
+        if (previSseSource) {
+            previSseSource.close();
+            previSseSource = null;
+        }
         previJobId = null; previUploaded = { zip: false, csv: false };
         ['zip','csv'].forEach(k => {
             const el = document.getElementById('file-previ-' + k); if (el) el.value = '';
             const dz = document.getElementById('dz-previ-' + k); if (dz) dz.classList.remove('has-file','dragover');
             const lbl = document.getElementById('label-previ-' + k); if (lbl) { lbl.textContent = 'Arrastra o haz clic'; lbl.className = 'text-xs text-slate-500'; }
         });
-        document.getElementById('section-previ-console').classList.add('hidden'); document.getElementById('section-previ-results').classList.add('hidden'); document.getElementById('previ-console-log').innerHTML = ''; resetearBtnPrevi(); document.getElementById('btn-previ').disabled = true;
+        document.getElementById('section-previ-console').classList.add('hidden'); document.getElementById('section-previ-results').classList.add('hidden'); document.getElementById('previ-console-log').innerHTML = ''; resetearEstadoVisualPreviEnProceso(); resetearBtnPrevi(); document.getElementById('btn-previ').disabled = true;
     }
 
     function onFileSelectedVal(input, dzId, labelId) {
@@ -814,10 +932,10 @@
         formData.append('furips1', document.getElementById('file-val-furips1').files[0]);
         formData.append('furips2', document.getElementById('file-val-furips2').files[0]);
         const pdfFiles = document.getElementById('file-val-pdf').files;
-        for (let i = 0; i < pdfFiles.length; i++) formData.append('facturas_pdf', pdfFiles[i]);
+        for (let i = 0; i < pdfFiles.length; i++) formData.append('facturas_pdf[]', pdfFiles[i]);
         let uploadRes;
         try {
-            const res = await fetch('/api/validar', { method: 'POST', body: formData });
+            const res = await fetch(`${API_BASE_URL}/validar`, { method: 'POST', body: formData });
             uploadRes = await res.json();
         } catch (e) { toast('Error al subir archivos: ' + e.message, 'error'); resetearBtnValidador(); return; }
         if (!uploadRes.ok) { toast(uploadRes.error || 'Error al iniciar validacion', 'error'); resetearBtnValidador(); return; }
@@ -829,7 +947,7 @@
 
     function escucharProgresoValidador(jobId) {
         if (valSseSource) valSseSource.close();
-        valSseSource = new EventSource('/api/progress/' + jobId);
+        valSseSource = new EventSource(`${API_BASE_URL}/progress/${jobId}`);
         const consoleEl = document.getElementById('val-console-log');
         valSseSource.onmessage = function(e) {
             const data = JSON.parse(e.data);
@@ -880,7 +998,7 @@
     async function descargarReporteValidacion() {
         if (!valJobId) { toast('No hay validacion disponible', 'error'); return; }
         try {
-            const response = await fetch('/api/download/' + valJobId + '/validation_report');
+            const response = await fetch(`${API_BASE_URL}/download/${valJobId}/validation_report`);
             if (!response.ok) throw new Error('Error al descargar');
             const blob = await response.blob(); const url = window.URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'reporte_validacion_' + valJobId + '.csv'; document.body.appendChild(a); a.click(); a.remove(); window.URL.revokeObjectURL(url);
         } catch (e) { toast('Error al descargar reporte: ' + e.message, 'error'); }

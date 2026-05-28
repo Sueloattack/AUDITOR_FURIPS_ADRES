@@ -24,10 +24,12 @@ final class JobProgressController extends Controller
 
         return response()->stream(function () use ($jobId, $jobs): void {
             ignore_user_abort(true);
+            @set_time_limit(0);
             $sentLogs = 0;
             $startedAt = microtime(true);
 
             while (!connection_aborted()) {
+                @set_time_limit(30);
                 $currentJob = $jobs->find($jobId);
                 if ($currentJob === null) {
                     $this->emitPayload([
