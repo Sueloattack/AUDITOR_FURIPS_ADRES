@@ -26,9 +26,11 @@ final class FuripsCsvParser
     /**
      * @return array<int, array<int, string>>|null
      */
-    public function parseContents(string $contents, int $columnCount): ?array
+    public function parseContents(string $contents, int $columnCount, ?string $delimiter = null): ?array
     {
         $normalizedContents = $this->normalizeEncoding($contents);
+        $delimiter = $delimiter ?? $this->detectDelimiter($normalizedContents);
+
         $handle = fopen('php://temp', 'r+');
         if ($handle === false) {
             return null;
@@ -39,7 +41,7 @@ final class FuripsCsvParser
 
         $rows = [];
 
-        while (($row = fgetcsv($handle, 0, ',', '"')) !== false) {
+        while (($row = fgetcsv($handle, 0, $delimiter, '"')) !== false) {
             if ($row === [null]) {
                 continue;
             }
@@ -60,9 +62,10 @@ final class FuripsCsvParser
     /**
      * @param array<int, array<int, string>> $rows
      */
-    public function save(array $rows, string $filePath): void
+    public function save(array $rows, string $filePath, ?string $delimiter = null): void
     {
-        $written = @file_put_contents($filePath, $this->render($rows));
+        $delimiter = $delimiter ?? ',';
+        $written = @file_put_contents($filePath, $this->render($rows, $delimiter));
         if ($written === false) {
             throw new \RuntimeException(sprintf('No se pudo abrir el archivo para escritura: %s', $filePath));
         }
@@ -71,15 +74,16 @@ final class FuripsCsvParser
     /**
      * @param array<int, array<int, string>> $rows
      */
-    public function render(array $rows): string
+    public function render(array $rows, ?string $delimiter = null): string
     {
+        $delimiter = $delimiter ?? ',';
         $handle = fopen('php://temp', 'r+');
         if ($handle === false) {
             throw new \RuntimeException('No se pudo abrir el buffer temporal para renderizar el plano.');
         }
 
         foreach ($rows as $row) {
-            fputcsv($handle, $row, ',', '"');
+            fputcsv($handle, $row, $delimiter, '"');
         }
 
         rewind($handle);
@@ -104,7 +108,8 @@ final class FuripsCsvParser
 
         $lineEnding = $this->detectLineEnding($originalContents);
         $preserveTrailingLineEnding = $this->hasTrailingLineEnding($originalContents);
-        $contents = implode($lineEnding, array_map(fn (array $row): string => $this->renderPlainRow($row), $rows));
+        $delimiter = $this->detectDelimiter($originalContents);
+        $contents = implode($lineEnding, array_map(fn (array $row): string => $this->renderPlainRow($row, $delimiter), $rows));
 
         if ($preserveTrailingLineEnding) {
             $contents .= $lineEnding;
@@ -174,9 +179,9 @@ final class FuripsCsvParser
     /**
      * @param array<int, string> $row
      */
-    private function renderPlainRow(array $row): string
+    private function renderPlainRow(array $row, string $delimiter): string
     {
-        return implode(',', array_map(
+        return implode($delimiter, array_map(
             static fn (string $value): string => str_replace(["\r", "\n"], ' ', $value),
             $row,
         ));
@@ -209,5 +214,18 @@ final class FuripsCsvParser
     private function detectOutputEncoding(string $contents): string
     {
         return preg_match('//u', $contents) === 1 ? 'UTF-8' : 'Windows-1252';
+    }
+
+    public function detectDelimiter(string $contents): string
+    {
+        $firstLine = strtok($contents, "\r\n");
+        if ($firstLine === false) {
+            return ',';
+        }
+
+        $numCommas = substr_count($firstLine, ',');
+        $numTabs = substr_count($firstLine, "\t");
+
+        return $numTabs > $numCommas ? "\t" : ',';
     }
 }

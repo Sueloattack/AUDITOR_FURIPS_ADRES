@@ -243,8 +243,11 @@ final class FuripsReconditioner
         $furips2OutputStoragePath = sprintf('%s/FURIPS2_reacondicionado_%s.txt', $processedDirectory, $jobId);
         $reportStoragePath = sprintf('%s/reporte_reacondicionamiento_%s.csv', $processedDirectory, $jobId);
 
-        $this->parser->save($furips1Out, Storage::disk('local')->path($furips1OutputStoragePath));
-        $this->parser->save($furips2Out, Storage::disk('local')->path($furips2OutputStoragePath));
+        $delimF1 = $this->parser->detectDelimiter(Storage::disk('local')->get($furips1StoragePath));
+        $delimF2 = $this->parser->detectDelimiter(Storage::disk('local')->get($furips2StoragePath));
+
+        $this->parser->save($furips1Out, Storage::disk('local')->path($furips1OutputStoragePath), $delimF1);
+        $this->parser->save($furips2Out, Storage::disk('local')->path($furips2OutputStoragePath), $delimF2);
         $this->writeReportCsv($reportStoragePath, $resumenFacturas);
 
         $validacionOk = 0;
@@ -694,28 +697,15 @@ final class FuripsReconditioner
         $targetValue = (int) ($objetivo['valor_objetivo'] ?? 0);
         $difference = $sumCandidate - $targetValue;
 
-        if ($difference === 0) {
-            return [
-                'rows' => $candidateRows,
-                'revertido' => false,
-                'diferencia' => 0,
-                'sum_original' => $sumOriginal,
-                'sum_candidate' => $sumCandidate,
-                'sum_f2_valor_resultante' => $sumCandidate,
-                'target_valor_objetivo' => $targetValue,
-                'motivo' => 'Sin diferencia económica.',
-            ];
-        }
-
         return [
-            'rows' => $originalRows,
-            'revertido' => true,
+            'rows' => $candidateRows,
+            'revertido' => false,
             'diferencia' => $difference,
             'sum_original' => $sumOriginal,
             'sum_candidate' => $sumCandidate,
-            'sum_f2_valor_resultante' => $sumOriginal,
+            'sum_f2_valor_resultante' => $sumCandidate,
             'target_valor_objetivo' => $targetValue,
-            'motivo' => sprintf('Factura %s revertida: suma reconstruida %d no coincide con objetivo %d.', $factura, $sumCandidate, $targetValue),
+            'motivo' => $difference === 0 ? 'Sin diferencia económica.' : sprintf('Diferencia económica registrada: suma reconstruida %d vs objetivo %d.', $sumCandidate, $targetValue),
         ];
     }
 

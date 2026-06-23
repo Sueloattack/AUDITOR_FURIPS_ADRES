@@ -212,8 +212,11 @@ final class PartialAuditProcessor
             ];
         }
 
-        $this->parser->save($furips1Rows, Storage::disk('local')->path($furips1Output));
-        $this->parser->save($furips2Rows, Storage::disk('local')->path($furips2Output));
+        $delimF1 = $this->parser->detectDelimiter(Storage::disk('local')->get($furips1Input));
+        $delimF2 = $this->parser->detectDelimiter(Storage::disk('local')->get($furips2Input));
+
+        $this->parser->save($furips1Rows, Storage::disk('local')->path($furips1Output), $delimF1);
+        $this->parser->save($furips2Rows, Storage::disk('local')->path($furips2Output), $delimF2);
 
         $this->writeAuditReport($reportOutput, $resultadosGlosas);
 

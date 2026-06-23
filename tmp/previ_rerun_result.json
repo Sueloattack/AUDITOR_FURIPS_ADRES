@@ -1,0 +1,24 @@
+{
+    "ok": true,
+    "job_id": "d5a47acb",
+    "status": "completed",
+    "mensaje": "Correccion Furips Previ completada",
+    "result": {
+        "zip_corregido": "jobs\/d5a47acb\/processed\/FURIPS_PREVI_corregido_d5a47acb.zip",
+        "reporte_previ": "jobs\/d5a47acb\/processed\/reporte_previ_d5a47acb.csv",
+        "facturas_en_zip": 760,
+        "facturas_con_glosa_en_csv": 131,
+        "facturas_corregidas": 130,
+        "motivos_corregidos": 130,
+        "motivos_omitidos": 1,
+        "duracion_humana": "36.0 s",
+        "fuente_consolidado": "upload",
+        "motivos_soportados": [
+            "Codigo CUPS del procedimiento quirurgico principal (40) o secundario (41) fuera de tabla: se normaliza el bloque quirurgico en FURIPS1 dejando F1[37], F1[39] y F1[40] vacios, con F1[38]=1.",
+            "Se presto servicio UCI (42) vacio o no permitido: se fuerza 0 en el campo 42 de FURIPS1.",
+            "Numero de registro del medico (96) vacio o no permitido: se consulta Fox y se usa numr_mprof o, si esta vacio, numd_mprof.",
+            "Codigo de diagnostico principal de ingreso (84) con R501 fuera de tabla CIE10: se reemplaza por R509 en FURIPS1.",
+            "Otros motivos: se intenta inferencia segura con OpenAI usando esquemas FURIPS, el motivo del Consolidado y texto PDF si existe."
+        ]
+    }
+}

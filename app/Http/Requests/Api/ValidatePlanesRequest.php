@@ -20,8 +20,8 @@ final class ValidatePlanesRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'furips1' => ['required', File::types(['txt'])],
-            'furips2' => ['required', File::types(['txt'])],
+            'furips1' => ['required', File::types(['txt', 'csv'])],
+            'furips2' => ['required', File::types(['txt', 'csv'])],
             'facturas_pdf' => ['nullable', 'array'],
             'facturas_pdf.*' => ['file', File::types(['pdf'])],
         ];

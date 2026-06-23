@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Domain\Previ\Services;
 
+use App\Domain\Furips\Furips1\Furips1Schema;
 use App\Domain\Furips\Services\FuripsCsvParser;
 use App\Domain\Previ\Contracts\IntelligentPreviCorrectionAdvisor;
 use App\Domain\Previ\Contracts\MedicalProfessionalLookup;
 use App\Domain\Validation\Services\PdfSupportTextExtractor;
+use App\Shared\Enums\FieldType;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use ZipArchive;
@@ -270,6 +272,12 @@ final class FuripsPreviCorrector
     {
         $detail = $this->normalizeHumanText($detail);
         $normalized = mb_strtolower($detail);
+
+        $enieCorrection = $this->buildEnieNormalizationCorrection($detail);
+        if ($enieCorrection !== null) {
+            return $enieCorrection;
+        }
+
         if (preg_match('/c[oó]digo cups del procedimiento quir[uú]rgico\s+(principal|secundario)\s*\((40|41)\)/iu', $detail, $fieldMatches) === 1) {
             preg_match('/\[(?<code>[^\]]+)\],\s*no se encuentra dentro de la tabla de referencia CUPS/i', $detail, $matches);
 
@@ -343,6 +351,7 @@ final class FuripsPreviCorrector
     private function applyCorrection(array &$rows, string $invoice, string $plane, array $correction): bool
     {
         return match ($correction['rule']) {
+            'enie_to_n_f1' => $plane === '1' ? $this->replaceEnieCharactersInField($rows, $invoice, (int) ($correction['field_index'] ?? -1)) : false,
             'cups_f1_invalido' => $plane === '1' ? $this->clearCupsField($rows, $invoice, (int) ($correction['field_index'] ?? -1), $correction['reference']) : false,
             'uci_vacio' => $plane === '1' ? $this->setUciZero($rows, $invoice) : false,
             'registro_medico_fox' => $plane === '1' ? $this->setMedicalRegistryFromFox($rows, $invoice) : false,
@@ -351,6 +360,202 @@ final class FuripsPreviCorrector
             'ai_resolved' => $this->applyResolvedAiCorrection($rows, $invoice, $plane, $correction),
             default => false,
         };
+    }
+
+    /**
+     * @return array<string, string>|null
+     */
+    private function buildEnieNormalizationCorrection(string $detail): ?array
+    {
+        $segments = $this->extractBracketSegments($detail);
+        if ($segments === []) {
+            return null;
+        }
+
+        $fieldPosition = $this->extractFieldPositionFromSegments($segments)
+            ?? $this->extractFieldPositionFromDetail($detail);
+
+        if ($fieldPosition === null || $fieldPosition < 1 || $fieldPosition > self::FURIPS1_COLUMN_COUNT) {
+            return null;
+        }
+
+        $fieldIndex = $fieldPosition - 1;
+        $definitions = Furips1Schema::definitions();
+        $definition = $definitions[$fieldIndex] ?? null;
+        if ($definition === null || $definition->type !== FieldType::Alphanumeric) {
+            return null;
+        }
+
+        $valueSegment = $this->extractValueSegmentFromDetail($detail, $segments);
+        if (!$this->containsEnieHint($valueSegment)) {
+            return null;
+        }
+
+        return [
+            'rule' => 'enie_to_n_f1',
+            'message' => $detail,
+            'reference' => trim($valueSegment),
+            'field_index' => (string) $fieldIndex,
+            'action_message' => sprintf('Se normalizo el campo %d reemplazando la letra ñ por n en FURIPS1.', $fieldPosition),
+            'skip_message' => sprintf('No fue posible normalizar la letra ñ en el campo %d de FURIPS1.', $fieldPosition),
+        ];
+    }
+
+    /**
+     * @param array<int, string> $segments
+     */
+    private function extractFieldPositionFromSegments(array $segments): ?int
+    {
+        foreach ($segments as $segment) {
+            if (preg_match('/\((?<field>\d{1,3})\)/u', $segment, $matches) !== 1) {
+                continue;
+            }
+
+            $fieldPosition = (int) ($matches['field'] ?? 0);
+            if ($fieldPosition > 0) {
+                return $fieldPosition;
+            }
+        }
+
+        return null;
+    }
+
+    private function extractFieldPositionFromDetail(string $detail): ?int
+    {
+        if (preg_match('/\((?<field>\d{1,3})\)/u', $detail, $matches) !== 1) {
+            return null;
+        }
+
+        $fieldPosition = (int) ($matches['field'] ?? 0);
+
+        return $fieldPosition > 0 ? $fieldPosition : null;
+    }
+
+    /**
+     * @param array<int, string> $segments
+     */
+    private function extractValueSegmentFromDetail(string $detail, array $segments): string
+    {
+        if (preg_match('/\[[^\]]*\(\s*\d{1,3}\s*\)\]\s*\[(?<value>[^\]]*)\]/u', $detail, $matches) === 1) {
+            return trim((string) ($matches['value'] ?? ''));
+        }
+
+        foreach ($segments as $segment) {
+            if (preg_match('/\(\s*\d{1,3}\s*\)/u', $segment) === 1) {
+                continue;
+            }
+
+            if ($this->containsEnieHint($segment)) {
+                return trim($segment);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function extractBracketSegments(string $detail): array
+    {
+        if (preg_match_all('/\[(?<segment>[^\]]*)\]/u', $detail, $matches) !== false) {
+            return array_values(array_map(
+                static fn (string $segment): string => trim($segment),
+                $matches['segment'] ?? [],
+            ));
+        }
+
+        return [];
+    }
+
+    private function containsEnieHint(string $value): bool
+    {
+        $candidate = trim($value);
+        if ($candidate === '') {
+            return false;
+        }
+
+        if (str_contains(mb_strtolower($candidate), 'ñ')) {
+            return true;
+        }
+
+        $normalized = $this->normalizeHumanText($candidate);
+        if (str_contains(mb_strtolower($normalized), 'ñ')) {
+            return true;
+        }
+
+        return str_contains($candidate, 'Ã±')
+            || str_contains($candidate, 'Ã‘')
+            || str_contains($normalized, 'Ã±')
+            || str_contains($normalized, 'Ã‘')
+            || str_contains($candidate, '�')
+            || str_contains($normalized, '�');
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function replaceEnieCharactersInField(array &$rows, string $invoice, int $fieldIndex): bool
+    {
+        if ($fieldIndex < 0 || $fieldIndex >= self::FURIPS1_COLUMN_COUNT) {
+            return false;
+        }
+
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            $currentValue = (string) ($row[$fieldIndex] ?? '');
+            if ($currentValue === '') {
+                continue;
+            }
+
+            $replacementValue = $this->normalizeEnieCharacters($currentValue);
+            if ($replacementValue === $currentValue) {
+                continue;
+            }
+
+            $row[$fieldIndex] = $replacementValue;
+            $applied = true;
+        }
+
+        return $applied;
+    }
+
+    private function normalizeEnieCharacters(string $value): string
+    {
+        $normalized = str_replace(['Ã±', 'Ã‘'], ['ñ', 'Ñ'], $value);
+        $normalized = $this->normalizeHumanText($normalized);
+        $normalized = $this->replaceReplacementCharacterWithN($normalized);
+
+        return str_replace(['ñ', 'Ñ'], ['n', 'N'], $normalized);
+    }
+
+    private function replaceReplacementCharacterWithN(string $value): string
+    {
+        if (!str_contains($value, '�')) {
+            return $value;
+        }
+
+        $length = mb_strlen($value);
+        $result = '';
+        for ($index = 0; $index < $length; $index++) {
+            $character = mb_substr($value, $index, 1);
+            if ($character !== '�') {
+                $result .= $character;
+                continue;
+            }
+
+            $previous = $index > 0 ? mb_substr($value, $index - 1, 1) : '';
+            $next = $index < ($length - 1) ? mb_substr($value, $index + 1, 1) : '';
+            $isUpperContext = preg_match('/\p{Lu}/u', $previous) === 1 && preg_match('/\p{Lu}/u', $next) === 1;
+            $result .= $isUpperContext ? 'N' : 'n';
+        }
+
+        return $result;
     }
 
     /**

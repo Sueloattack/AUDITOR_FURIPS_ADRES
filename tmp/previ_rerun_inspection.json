@@ -1,0 +1,29 @@
+{
+    "job_id": "d5a47acb",
+    "rows": {
+        "FECR361783": {
+            "fecha_ingreso": "03\/09\/2025",
+            "hora_ingreso": "09:52",
+            "fecha_egreso": "03\/09\/2025",
+            "hora_egreso": "09:52",
+            "dx_ingreso": "S400",
+            "registro_medico": "1044932043"
+        },
+        "FERR2703": {
+            "fecha_ingreso": "06\/08\/2024",
+            "hora_ingreso": "08:16",
+            "fecha_egreso": "06\/08\/2024",
+            "hora_egreso": "08:16",
+            "dx_ingreso": "S800",
+            "registro_medico": "6476"
+        },
+        "FECR365014": {
+            "fecha_ingreso": "03\/03\/2026",
+            "hora_ingreso": "16:44",
+            "fecha_egreso": "07\/03\/2026",
+            "hora_egreso": "00:30",
+            "dx_ingreso": "R509",
+            "registro_medico": "73250"
+        }
+    }
+}

@@ -20,8 +20,8 @@ final class UploadJobRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'furips1' => ['required', File::types(['txt'])],
-            'furips2' => ['required', File::types(['txt'])],
+            'furips1' => ['required', File::types(['txt', 'csv'])],
+            'furips2' => ['required', File::types(['txt', 'csv'])],
             'excel' => ['required', File::types(['xlsx', 'xls'])],
             'facturas_objetivo' => ['nullable', 'string'],
             'facturas_pdf' => ['nullable', 'array'],

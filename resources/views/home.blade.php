@@ -535,14 +535,22 @@
         for (let i = 0; i < pdfFiles.length; i++) formData.append('facturas_pdf[]', pdfFiles[i]);
         let uploadRes;
         try {
-            const res = await fetch(`${API_BASE_URL}/upload`, { method: 'POST', body: formData });
+            const res = await fetch(`${API_BASE_URL}/upload`, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' },
+                body: formData
+            });
             uploadRes = await res.json();
+            if (!res.ok) {
+                let errorMsg = uploadRes.message || uploadRes.error || 'Error al subir archivos';
+                if (uploadRes.errors) {
+                    errorMsg += ': ' + Object.values(uploadRes.errors).flat().join(', ');
+                }
+                mostrarError(errorMsg);
+                return false;
+            }
         } catch (e) {
             mostrarError('Error al subir los archivos: ' + e.message);
-            return false;
-        }
-        if (!uploadRes.ok) {
-            mostrarError(uploadRes.error || 'Error al subir archivos');
             return false;
         }
         currentJobId = uploadRes.job_id;

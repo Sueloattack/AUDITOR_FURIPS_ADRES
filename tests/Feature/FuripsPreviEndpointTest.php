@@ -653,6 +653,129 @@ final class FuripsPreviEndpointTest extends TestCase
         $zip->close();
     }
 
+    public function test_previ_endpoint_replaces_enie_with_n_for_textual_field_from_validation_detail(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FAC001';
+        $furips1[5] = 'MONTAÑA';
+
+        $zipBinary = $this->buildZip([
+            'FAC001_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FAC001_FURIPS2.txt' => 'FAC001,1,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '29/05/2026 09:00;800209891;Clinica;FAC001;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El campo [Primer apellido de la víctima (6)] [MONTAÑA] solo debe contener letras.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+        $contents = $zip->getFromName('FAC001_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('MONTANA', $rows[0][5] ?? null);
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_replaces_mojibake_marker_with_n_for_textual_field(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FAC002';
+        $furips1[5] = 'MONTA�A';
+
+        $zipBinary = $this->buildZip([
+            'FAC002_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FAC002_FURIPS2.txt' => 'FAC002,1,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '29/05/2026 09:00;800209891;Clinica;FAC002;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El campo [Primer apellido de la víctima (6)] [MONTA�A] solo debe contener letras.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1)
+            ->assertJsonPath('result.motivos_omitidos', 0);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+        $contents = $zip->getFromName('FAC002_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('MONTANA', $rows[0][5] ?? null);
+        $zip->close();
+    }
+
+    public function test_previ_endpoint_omits_enie_correction_for_non_alphanumeric_field(): void
+    {
+        Storage::fake('local');
+
+        $furips1 = array_fill(0, 102, '');
+        $furips1[2] = 'FAC003';
+        $furips1[3] = '123';
+
+        $zipBinary = $this->buildZip([
+            'FAC003_FURIPS1.txt' => implode(',', $furips1) . PHP_EOL,
+            'FAC003_FURIPS2.txt' => 'FAC003,123,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $csv = implode(PHP_EOL, [
+            'FechaRadicacion;NIT;Entidad;NumeroFactura;Validacion;NombreCaja;DetalleValidacion;CodigoUnicoRadicacion',
+            '29/05/2026 09:00;800209891;Clinica;FAC003;FACTURA NO EXITOSA;FuRips 1 - FuRips 2;El campo [Número consecutivo de reclamación (4)] [12Ñ3] solo debe contener letras.;',
+        ]) . PHP_EOL;
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => UploadedFile::fake()->createWithContent('Consolidado.csv', $csv),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('result.facturas_corregidas', 0)
+            ->assertJsonPath('result.motivos_corregidos', 0)
+            ->assertJsonPath('result.motivos_omitidos', 1);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $opened = $zip->open($zipPath);
+        $this->assertSame(true, $opened);
+        $contents = $zip->getFromName('FAC003_FURIPS1.txt');
+        $this->assertNotFalse($contents);
+        $rows = array_map('str_getcsv', array_values(array_filter(preg_split('/\r\n|\n|\r/', trim((string) $contents)) ?: [])));
+        $this->assertSame('123', $rows[0][3] ?? null);
+        $zip->close();
+    }
+
     /**
      * @param array<string, string> $entries
      */
