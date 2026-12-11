@@ -36,7 +36,12 @@ final class FoxProMedicalProfessionalLookup implements MedicalProfessionalLookup
             'pedido' => $normalizedPedido,
         ];
 
-        $json = $this->runPowerShellLookup($payload);
+        try {
+            $json = $this->runPowerShellLookup($payload);
+        } catch (\Throwable) {
+            return null;
+        }
+
         if ($json === null) {
             return null;
         }
@@ -53,6 +58,8 @@ final class FoxProMedicalProfessionalLookup implements MedicalProfessionalLookup
             'fech_ingre' => trim((string) ($decoded['fech_ingre'] ?? '')),
             'hora_ingre' => trim((string) ($decoded['hora_ingre'] ?? '')),
             'fech_egre' => trim((string) ($decoded['fech_egre'] ?? '')),
+            'diag_ingre' => trim((string) ($decoded['diag_ingre'] ?? '')),
+            'diag_egre' => trim((string) ($decoded['diag_egre'] ?? '')),
         ];
     }
 
@@ -105,7 +112,9 @@ final class FoxProMedicalProfessionalLookup implements MedicalProfessionalLookup
             $exitCode = proc_close($process);
 
             if ($exitCode !== 0 && trim((string) $stdout) === '') {
-                throw new RuntimeException(trim((string) $stderr) !== '' ? trim((string) $stderr) : 'La consulta FoxPro terminó con error.');
+                $err = trim((string) $stderr);
+                $errUtf8 = mb_convert_encoding($err, 'UTF-8', 'auto');
+                throw new RuntimeException($errUtf8 !== '' ? $errUtf8 : 'La consulta FoxPro terminó con error.');
             }
 
             $lines = preg_split('/\r\n|\n|\r/', trim((string) $stdout)) ?: [];
@@ -202,10 +211,27 @@ final class FoxProMedicalProfessionalLookup implements MedicalProfessionalLookup
             '        exit 0',
             '    }',
             '    $cmd2 = $conn.CreateCommand()',
-            "    \$cmd2.CommandText = \"SELECT docn, numd_mprof, numr_mprof, fech_ingre, hora_ingre, fech_egre FROM '\$fusoatTable' WHERE docn = \$pedido ORDER BY docn\"",
+            "    \$cmd2.CommandText = \"SELECT docn, numd_mprof, numr_mprof, fech_ingre, hora_ingre, fech_egre, diag_ingre, diag_salid FROM '\$fusoatTable' WHERE docn = \$pedido ORDER BY docn\"",
             '    $reader2 = $cmd2.ExecuteReader()',
             '    try {',
             '        while ($reader2.Read()) {',
+            '            $diagIngre = [string]$reader2["diag_ingre"]',
+            '            $diagEgre = [string]$reader2["diag_salid"]',
+            '            if ([string]::IsNullOrWhiteSpace($diagIngre)) {',
+            "                \$ateTable = 'Z:/GEMA10.D/SALUD/DATOS/ATE_URGEN.dbf'",
+            "                \$diagIngre = Get-FirstValue \$conn \"SELECT diag_ingre FROM '\$ateTable' WHERE docn = \$pedido ORDER BY docn\" 'diag_ingre'",
+            '            }',
+            '            if ([string]::IsNullOrWhiteSpace($diagIngre)) {',
+            "                \$epiTable = 'Z:/GEMA10.D/SALUD/DATOS/EPICRISI.dbf'",
+            "                \$diagIngre = Get-FirstValue \$conn \"SELECT diag_ingre FROM '\$epiTable' WHERE docn = \$pedido ORDER BY docn\" 'diag_ingre'",
+            '            }',
+            '            if ([string]::IsNullOrWhiteSpace($diagEgre)) {',
+            "                \$epiTable = 'Z:/GEMA10.D/SALUD/DATOS/EPICRISI.dbf'",
+            "                \$diagEgre = Get-FirstValue \$conn \"SELECT diag_egre FROM '\$epiTable' WHERE docn = \$pedido ORDER BY docn\" 'diag_egre'",
+            '            }',
+            '            if ([string]::IsNullOrWhiteSpace($diagEgre) -and -not [string]::IsNullOrWhiteSpace($diagIngre)) {',
+            '                $diagEgre = $diagIngre',
+            '            }',
             '            [pscustomobject]@{',
             '                found = $true',
             '                pedido = [string]$pedido',
@@ -214,6 +240,8 @@ final class FoxProMedicalProfessionalLookup implements MedicalProfessionalLookup
             "                fech_ingre = Format-FoxDate \$reader2['fech_ingre']",
             "                hora_ingre = Format-FoxTime \$reader2['hora_ingre']",
             "                fech_egre = Format-FoxDate \$reader2['fech_egre']",
+            '                diag_ingre = [string]$diagIngre',
+            '                diag_egre = [string]$diagEgre',
             '            } | ConvertTo-Json -Compress',
             '            exit 0',
             '        }',

@@ -776,6 +776,46 @@ final class FuripsPreviEndpointTest extends TestCase
         $zip->close();
     }
 
+    public function test_previ_endpoint_accepts_excel_file_and_corrects_all_new_rules(): void
+    {
+        Storage::fake('local');
+
+        $f1Line = array_fill(0, 102, '');
+        $f1Line[2] = 'FECR387016';
+        $f1Line[16] = '001';
+        $f1Line[61] = '999';
+
+        $zipBinary = $this->buildZip([
+            'FECR387016_FURIPS1.txt' => implode(',', $f1Line) . PHP_EOL,
+            'FECR387016_FURIPS2.txt' => 'FECR387016,1,2,39143,PROC,1,100,100,100' . PHP_EOL,
+        ]);
+
+        $excelPath = 'C:/Users/GLOSAS/Downloads/Libro1.xlsx';
+        $this->assertFileExists($excelPath);
+
+        $response = $this->withHeaders(['Accept' => 'application/json'])->post('/api/previ', [
+            'furips_zip' => UploadedFile::fake()->createWithContent('furips.zip', $zipBinary),
+            'consolidado_csv' => new UploadedFile($excelPath, 'Libro1.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('status', 'completed')
+            ->assertJsonPath('result.facturas_corregidas', 1)
+            ->assertJsonPath('result.motivos_corregidos', 1);
+
+        $jobId = (string) $response->json('job_id');
+        $zipPath = Storage::disk('local')->path('jobs/' . $jobId . '/processed/FURIPS_PREVI_corregido_' . $jobId . '.zip');
+
+        $zip = new ZipArchive();
+        $this->assertSame(true, $zip->open($zipPath));
+        $f1Content = $zip->getFromName('FECR387016_FURIPS1.txt');
+        $this->assertNotFalse($f1Content);
+        $fields = explode(',', trim((string) $f1Content));
+        $this->assertSame('001', $fields[61]);
+        $zip->close();
+    }
+
     /**
      * @param array<string, string> $entries
      */

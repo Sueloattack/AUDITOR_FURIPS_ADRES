@@ -326,9 +326,9 @@
             </div>
 
             <div class="glass rounded-2xl p-5 space-y-3">
-                <div class="flex items-center gap-2 mb-1"><div class="w-8 h-8 rounded-lg bg-rose-600/20 flex items-center justify-center"><svg class="w-4 h-4 text-rose-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div><div><h3 class="text-sm font-semibold text-white">Consolidado.csv</h3><p class="text-xs text-rose-300">Requerido · debe corresponder al mismo lote</p></div></div>
-                <div id="dz-previ-csv" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-previ-csv').click()" ondragover="dragOver(event,'dz-previ-csv')" ondragleave="dragLeave('dz-previ-csv')" ondrop="dropFile(event,'dz-previ-csv','file-previ-csv')"><svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg><p id="label-previ-csv" class="text-xs text-slate-500">Arrastra o haz clic</p><p class="text-xs text-slate-600 mt-1">.csv</p></div>
-                <input id="file-previ-csv" type="file" accept=".csv,.txt" class="hidden" onchange="onFileSelectedPrevi(this, 'dz-previ-csv', 'label-previ-csv')"/>
+                <div class="flex items-center gap-2 mb-1"><div class="w-8 h-8 rounded-lg bg-rose-600/20 flex items-center justify-center"><svg class="w-4 h-4 text-rose-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div><div><h3 class="text-sm font-semibold text-white">Consolidado (Excel o CSV)</h3><p class="text-xs text-rose-300">Requerido · .xlsx, .xls, .csv, .txt</p></div></div>
+                <div id="dz-previ-csv" class="drop-zone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('file-previ-csv').click()" ondragover="dragOver(event,'dz-previ-csv')" ondragleave="dragLeave('dz-previ-csv')" ondrop="dropFile(event,'dz-previ-csv','file-previ-csv')"><svg class="w-8 h-8 text-slate-500 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg><p id="label-previ-csv" class="text-xs text-slate-500">Arrastra o haz clic</p><p class="text-xs text-slate-600 mt-1">.xlsx, .xls, .csv</p></div>
+                <input id="file-previ-csv" type="file" accept=".csv,.txt,.xlsx,.xls" class="hidden" onchange="onFileSelectedPrevi(this, 'dz-previ-csv', 'label-previ-csv')"/>
             </div>
         </div>
 
@@ -797,7 +797,7 @@
             return;
         }
         if (!csvFile) {
-            toast('Debes subir el Consolidado.csv del mismo cargue antes de procesar Furips Previ.', 'error');
+            toast('Debes subir el Consolidado (.xlsx o .csv) del mismo cargue antes de procesar Furips Previ.', 'error');
             resetearBtnPrevi();
             return;
         }
@@ -851,11 +851,11 @@
         const grid = document.getElementById('previ-stats-grid'); grid.innerHTML = '';
         const items = [
             { label: 'Facturas en ZIP', value: result.facturas_en_zip || 0, icon: 'ZIP' },
-            { label: 'Facturas en CSV', value: result.facturas_con_glosa_en_csv || 0, icon: 'CSV' },
+            { label: 'Facturas en Consolidado', value: result.facturas_con_glosa_en_csv || 0, icon: 'DOC' },
             { label: 'Facturas corregidas', value: result.facturas_corregidas || 0, icon: 'FIX' },
             { label: 'Motivos corregidos', value: result.motivos_corregidos || 0, icon: 'OK' },
             { label: 'Motivos omitidos', value: result.motivos_omitidos || 0, icon: 'OM' },
-            { label: 'Fuente CSV', value: result.fuente_consolidado || '-', icon: 'SRC' },
+            { label: 'Fuente Consolidado', value: result.fuente_consolidado || '-', icon: 'SRC' },
         ];
         items.forEach(item => { grid.innerHTML += `<div class="stat-card rounded-xl p-4 border border-slate-700/50"><p class="text-xs mb-2 text-amber-300 font-semibold uppercase tracking-[0.16em]">${item.icon}</p><p class="text-2xl font-bold text-white">${item.value}</p><p class="text-xs text-slate-400 font-medium">${item.label}</p></div>`; });
         const rulesWrap = document.getElementById('previ-supported-rules');
@@ -1027,6 +1027,11 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        if (window.location.hash === '#previ') {
+            switchTab('previ');
+        } else if (window.location.hash === '#validador') {
+            switchTab('validador');
+        }
         document.getElementById('facturas-objetivo')?.addEventListener('input', actualizarResumenFacturasObjetivo);
         actualizarResumenFacturasObjetivo();
         testDB();

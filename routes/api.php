@@ -26,3 +26,4 @@ Route::post('/process/{jobId}', ProcessJobController::class);
 Route::post('/reacondicionar/{jobId}', ReconditionJobController::class);
 Route::post('/validar', ValidatePlanesController::class);
 Route::post('/previ', RunFuripsPreviController::class);
+Route::get('/previ', fn () => redirect('/#previ'));

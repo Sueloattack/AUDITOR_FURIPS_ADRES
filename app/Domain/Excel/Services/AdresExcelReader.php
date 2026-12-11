@@ -63,6 +63,8 @@ final class AdresExcelReader
         $colConsecutivoItem = $this->findColumn($headers, self::CONSECUTIVO_ITEM_PATTERNS);
         $colDescripcionSecundaria = $this->findColumn($headers, ['descripci[oó]n.*glosa', 'texto.*glosa']);
 
+        $colRadicacion = $this->findColumn($headers, ['n[úu]mero.*radicaci[oó]n', 'radicaci[oó]n']);
+
         if ($colFactura === null) {
             throw new RuntimeException('No se encontró columna de número de factura en Hoja1.');
         }
@@ -83,12 +85,18 @@ final class AdresExcelReader
             $descripcion = trim((string) ($assoc[$colDescripcion] ?? ''));
             $tipoElemento = trim((string) ($assoc[$colTipo] ?? ''));
             $codigo = trim((string) ($colCodigo !== null ? ($assoc[$colCodigo] ?? '') : ''));
+            $descGlosaSec = $colDescripcionSecundaria !== null ? trim((string) ($assoc[$colDescripcionSecundaria] ?? '')) : '';
 
             if ($this->isBlank($codigo)) {
                 $codigo = $this->extractCodeFromDescription($descripcion);
-                if ($codigo === '' && $colDescripcionSecundaria !== null) {
-                    $codigo = $this->extractCodeFromDescription((string) ($assoc[$colDescripcionSecundaria] ?? ''));
+                if ($codigo === '' && $descGlosaSec !== '') {
+                    $codigo = $this->extractCodeFromDescription($descGlosaSec);
                 }
+            }
+
+            // Omitir filas resumen de factura que no tienen glosa (descripción y código vacíos)
+            if ($this->isBlank($descripcion) && $this->isBlank($codigo) && $this->isBlank($descGlosaSec)) {
+                continue;
             }
 
             if ($soloQuirurgicas2108 && ($codigo !== '2108' || mb_strtolower($tipoElemento) !== 'procedimientos')) {
@@ -110,6 +118,7 @@ final class AdresExcelReader
                     'valor_aprobado' => $colValorAprobado !== null ? $this->normalizeInteger($assoc[$colValorAprobado] ?? null) : 0,
                     'valor_glosado' => $colValorGlosado !== null ? $this->normalizeInteger($assoc[$colValorGlosado] ?? null) : 0,
                     'consecutivo_item' => $colConsecutivoItem !== null ? $this->normalizeConsecutiveItem($assoc[$colConsecutivoItem] ?? null) : null,
+                    'numero_radicacion' => $colRadicacion !== null ? trim((string) ($assoc[$colRadicacion] ?? '')) : '',
                 ],
             );
         }
@@ -118,7 +127,7 @@ final class AdresExcelReader
     }
 
     /**
-     * @return array<string, array<string, int>>
+     * @return array<string, array<string, int|string>>
      */
     public function readInvoiceSummary(string $filePath, int|string $sheet = 'Hoja2'): array
     {
@@ -132,6 +141,7 @@ final class AdresExcelReader
         $rows = $headerContext['rows'];
 
         $colFactura = $this->findColumn($headers, ['n[úu]mero.*factura', 'factura']);
+        $colRadicacion = $this->findColumn($headers, ['n[úu]mero.*radicaci[oó]n', 'radicaci[oó]n']);
         $colValorReclamado = $this->findColumn($headers, self::VALOR_RECLAMADO_PATTERNS);
         $colValorAprobado = $this->findColumn($headers, self::VALOR_APROBADO_PATTERNS);
         $colValorGlosado = $this->findColumn($headers, self::VALOR_GLOSADO_PATTERNS);
@@ -152,12 +162,14 @@ final class AdresExcelReader
             $valorReclamado = $colValorReclamado !== null ? $this->normalizeInteger($assoc[$colValorReclamado] ?? null) : 0;
             $valorAprobado = $colValorAprobado !== null ? $this->normalizeInteger($assoc[$colValorAprobado] ?? null) : 0;
             $valorGlosado = $colValorGlosado !== null ? $this->normalizeInteger($assoc[$colValorGlosado] ?? null) : 0;
+            $numeroRadicacion = $colRadicacion !== null ? trim((string) ($assoc[$colRadicacion] ?? '')) : '';
 
             if (!isset($summary[$factura])) {
                 $summary[$factura] = [
                     'valor_reclamado' => $valorReclamado,
                     'valor_aprobado' => $valorAprobado,
                     'valor_glosado' => $valorGlosado,
+                    'numero_radicacion' => $numeroRadicacion,
                 ];
                 continue;
             }
@@ -165,6 +177,9 @@ final class AdresExcelReader
             $summary[$factura]['valor_reclamado'] = max($summary[$factura]['valor_reclamado'], $valorReclamado);
             $summary[$factura]['valor_aprobado'] = max($summary[$factura]['valor_aprobado'], $valorAprobado);
             $summary[$factura]['valor_glosado'] = max($summary[$factura]['valor_glosado'], $valorGlosado);
+            if ($numeroRadicacion !== '' && ($summary[$factura]['numero_radicacion'] ?? '') === '') {
+                $summary[$factura]['numero_radicacion'] = $numeroRadicacion;
+            }
         }
 
         return $summary;

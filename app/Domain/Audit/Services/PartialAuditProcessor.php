@@ -15,11 +15,12 @@ use RuntimeException;
 
 final class PartialAuditProcessor
 {
-    private const SUPPORTED_CODES = ['2103', '2108', '2110'];
+    private const SUPPORTED_CODES = ['2102', '2103', '2108', '2110'];
 
     public function __construct(
         private readonly AdresExcelReader $excelReader,
         private readonly FuripsCsvParser $parser,
+        private readonly Glosa2102Processor $glosa2102Processor,
         private readonly Glosa2103DatesProcessor $glosa2103DatesProcessor,
         private readonly GlosaTypeServiceProcessor $glosaTypeServiceProcessor,
         private readonly Glosa2108ProcedureProcessor $glosa2108ProcedureProcessor,
@@ -94,6 +95,26 @@ final class PartialAuditProcessor
         $lineasCorregidas = 0;
         $processedProceduralInvoices = [];
         foreach ($glosas as $glosa) {
+            if ($glosa->codigoGlosa === '2102') {
+                $processed2102 = $this->glosa2102Processor->process($glosa, $furips1Rows, $furips2Rows);
+                $furips1Rows = $processed2102['rows'];
+                $resultadosGlosas[] = [
+                    'fila_excel' => $glosa->filaExcel,
+                    'factura' => $glosa->factura,
+                    'codigo_glosa' => $glosa->codigoGlosa,
+                    'codigo_padre' => $processed2102['campo_objetivo'],
+                    'codigo_honorario' => '',
+                    'estado' => $processed2102['estado'],
+                    'detalle' => $processed2102['detalle'],
+                    'repetida' => false,
+                ];
+
+                if ($processed2102['subsanado']) {
+                    $lineasCorregidas++;
+                }
+                continue;
+            }
+
             if ($glosa->codigoGlosa === '2103') {
                 $processed2103 = $this->glosa2103DatesProcessor->process($glosa, $furips1Rows);
                 $furips1Rows = $processed2103['rows'];

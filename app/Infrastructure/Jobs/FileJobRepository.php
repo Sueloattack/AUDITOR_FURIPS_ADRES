@@ -23,7 +23,7 @@ final class FileJobRepository implements JobRepository
         $this->artifacts->ensureDirectories();
         $written = Storage::disk(self::DISK)->put(
             $this->artifacts->jobRecordPath($job->jobId),
-            json_encode($job->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            json_encode($job->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
         );
 
         if ($written === false) {

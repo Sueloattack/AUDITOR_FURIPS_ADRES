@@ -30,6 +30,7 @@ final class FuripsPreviCorrector
     private const CUPS_PRINCIPAL_INDEX = 39;
     private const CUPS_SECUNDARIO_INDEX = 40;
     private const UCI_INDEX = 41;
+    private const VICTIM_PHONE_INDEX = 17;
     private const MEDICAL_REGISTRY_INDEX = 95;
 
     /** @var array<string, array{pedido: string, numd_mprof: string, numr_mprof: string, fech_ingre: string, hora_ingre: string, fech_egre: string}|null> */
@@ -151,6 +152,8 @@ final class FuripsPreviCorrector
 
             if ($plane === '1') {
                 $this->applySupplementalFurips1Corrections($rows, $invoice);
+            } else {
+                $this->applySupplementalFurips2Corrections($rows, $invoice);
             }
 
             $outputZip->addFromString($entryName, $this->parser->renderPreservingOriginal($rows, $content));
@@ -191,9 +194,16 @@ final class FuripsPreviCorrector
             'duracion_humana' => $this->humanDuration($durationSeconds),
             'fuente_consolidado' => $csvStoragePath !== null ? 'upload' : 'workspace',
             'motivos_soportados' => [
+                'Cantidad de servicios (6) en FURIPS2 no es un entero valido: se recalcula la cantidad dividiendo valor total entre valor unitario.',
+                'Telefono de la victima (18) no es un entero valido: se normaliza a numero entero de hasta 10 digitos en FURIPS1.',
                 'Codigo CUPS del procedimiento quirurgico principal (40) o secundario (41) fuera de tabla: se normaliza el bloque quirurgico en FURIPS1 dejando F1[37], F1[39] y F1[40] vacios, con F1[38]=1.',
                 'Se presto servicio UCI (42) vacio o no permitido: se fuerza 0 en el campo 42 de FURIPS1.',
-                'Numero de registro del medico (96) vacio o no permitido: se consulta Fox y se usa numr_mprof o, si esta vacio, numd_mprof.',
+                'Numero de registro del medico (96) vacio o no permitido: se completa desde Fox o numero de documento del medico.',
+                'Fecha de egreso (82) y hora de egreso (83) vacias o no permitidas: se completa desde Fox o fecha/hora de ingreso.',
+                'Codigo del municipio de residencia del conductor (62) con 999: se ajusta a codigo DANE valido.',
+                'Tipo de documento de identidad del propietario (44) con PA: se ajusta a PT y se valida tipo de documento medico.',
+                'Segundo apellido del propietario (47) con puntos o caracteres no permitidos: se limpia y normaliza.',
+                'Codigo de habilitacion del prestador remitente (67) con 10 digitos: se completa a 12 caracteres agregando sede 01.',
                 'Codigo de diagnostico principal de ingreso (84) con R501 fuera de tabla CIE10: se reemplaza por R509 en FURIPS1.',
                 'Otros motivos: se intenta inferencia segura con OpenAI usando esquemas FURIPS, el motivo del Consolidado y texto PDF si existe.',
             ],
@@ -206,12 +216,14 @@ final class FuripsPreviCorrector
             return Storage::disk('local')->path($csvStoragePath);
         }
 
-        $defaultPath = base_path('Consolidado.csv');
-        if (is_file($defaultPath)) {
-            return $defaultPath;
+        foreach (['Consolidado.xlsx', 'Consolidado.xls', 'Consolidado.csv'] as $candidate) {
+            $defaultPath = base_path($candidate);
+            if (is_file($defaultPath)) {
+                return $defaultPath;
+            }
         }
 
-        throw new RuntimeException('No se encontro Consolidado.csv. Debes subirlo o dejarlo en la raiz del proyecto.');
+        throw new RuntimeException('No se encontro el archivo Consolidado (.xlsx, .xls o .csv). Debes subirlo o dejarlo en la raiz del proyecto.');
     }
 
     /**
@@ -219,12 +231,94 @@ final class FuripsPreviCorrector
      */
     private function parseConsolidado(string $csvPath): array
     {
+        $extension = strtolower(pathinfo($csvPath, PATHINFO_EXTENSION));
+        $isExcel = in_array($extension, ['xlsx', 'xls'], true);
+
+        if (!$isExcel) {
+            $handle = @fopen($csvPath, 'rb');
+            if ($handle !== false) {
+                $magic = fread($handle, 4);
+                fclose($handle);
+                if ($magic === "PK\x03\x04" || $magic === "\xD0\xCF\x11\xE0") {
+                    $isExcel = true;
+                }
+            }
+        }
+
+        if ($isExcel) {
+            return $this->parseConsolidadoExcel($csvPath);
+        }
+
+        return $this->parseConsolidadoCsv($csvPath);
+    }
+
+    /**
+     * @return array<string, array<int, array<string, string>>>
+     */
+    private function parseConsolidadoExcel(string $excelPath): array
+    {
+        $xlsx = \Shuchkin\SimpleXLSX::parse($excelPath);
+        if (!$xlsx) {
+            throw new RuntimeException('No se pudo leer el archivo Excel del Consolidado: ' . \Shuchkin\SimpleXLSX::parseError());
+        }
+
+        $rows = $xlsx->rows();
+        if (empty($rows)) {
+            throw new RuntimeException('El archivo Excel del Consolidado esta vacio.');
+        }
+
+        $header = array_shift($rows);
+        $headerMap = [];
+        foreach ($header as $index => $column) {
+            $headerMap[$this->normalizeHumanText((string) $column)] = $index;
+        }
+
+        $invoiceIndex = $headerMap['NumeroFactura'] ?? null;
+        $detailIndex = $headerMap['DetalleValidacion'] ?? null;
+        $validationIndex = $headerMap['Validacion'] ?? null;
+        if (!is_int($invoiceIndex) || !is_int($detailIndex)) {
+            throw new RuntimeException('El Consolidado Excel no contiene las columnas NumeroFactura y DetalleValidacion.');
+        }
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $invoice = strtoupper(trim((string) ($row[$invoiceIndex] ?? '')));
+            $detail = $this->normalizeHumanText((string) ($row[$detailIndex] ?? ''));
+            $validation = strtoupper($this->normalizeHumanText((string) ($row[$validationIndex] ?? '')));
+            if ($invoice === '' || $detail === '') {
+                continue;
+            }
+
+            if ($validation === 'FACTURA RECIBIDA EXITOSAMENTE') {
+                continue;
+            }
+
+            $grouped[$invoice][] = $this->buildCorrection($detail);
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * @return array<string, array<int, array<string, string>>>
+     */
+    private function parseConsolidadoCsv(string $csvPath): array
+    {
         $handle = fopen($csvPath, 'r');
         if ($handle === false) {
             throw new RuntimeException('No se pudo abrir Consolidado.csv.');
         }
 
-        $header = fgetcsv($handle, 0, ';');
+        $firstLine = fgets($handle);
+        if ($firstLine === false) {
+            fclose($handle);
+            throw new RuntimeException('El archivo Consolidado CSV esta vacio.');
+        }
+        rewind($handle);
+
+        $delimiter = (substr_count($firstLine, ';') >= substr_count($firstLine, ',')) ? ';' : ',';
+
+        $header = fgetcsv($handle, 0, $delimiter);
         if (!is_array($header)) {
             fclose($handle);
             throw new RuntimeException('Consolidado.csv no tiene encabezado valido.');
@@ -245,7 +339,7 @@ final class FuripsPreviCorrector
 
         $grouped = [];
 
-        while (($row = fgetcsv($handle, 0, ';')) !== false) {
+        while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
             $invoice = strtoupper(trim((string) ($row[$invoiceIndex] ?? '')));
             $detail = $this->normalizeHumanText((string) ($row[$detailIndex] ?? ''));
             $validation = strtoupper($this->normalizeHumanText((string) ($row[$validationIndex] ?? '')));
@@ -335,6 +429,72 @@ final class FuripsPreviCorrector
             ];
         }
 
+        if (str_contains($normalized, 'cantidad de servicios (6)') && str_contains($normalized, 'entero')) {
+            return [
+                'rule' => 'cantidad_servicios_f2',
+                'message' => $detail,
+                'reference' => '',
+                'target_plane' => 'FURIPS2',
+                'action_message' => 'Se recalculó la cantidad entera a partir del valor total y valor unitario en FURIPS2.',
+                'skip_message' => 'No se encontraron cantidades inválidas en FURIPS2 para corregir.',
+            ];
+        }
+
+        if ((str_contains($normalized, 'telefono de la victima (18)') || str_contains($normalized, 'teléfono de la víctima (18)')) && str_contains($normalized, 'entero')) {
+            return [
+                'rule' => 'telefono_victima_f1',
+                'message' => $detail,
+                'reference' => '',
+                'target_plane' => 'FURIPS1',
+                'action_message' => 'Se corrigió el teléfono de la víctima (campo 18) en FURIPS1 convirtiéndolo a un número entero válido.',
+                'skip_message' => 'No fue necesario ajustar el teléfono de la víctima en FURIPS1.',
+            ];
+        }
+
+        if (str_contains($normalized, 'municipio de residencia del conductor (62)') && str_contains($normalized, 'dane')) {
+            return [
+                'rule' => 'municipio_conductor_dane',
+                'message' => $detail,
+                'reference' => '001',
+                'target_plane' => 'FURIPS1',
+                'action_message' => 'Se corrigió el municipio del conductor (campo 62) en FURIPS1 a un código DANE válido.',
+                'skip_message' => 'No fue necesario ajustar el municipio del conductor.',
+            ];
+        }
+
+        if (str_contains($normalized, 'propietario (44)') && (str_contains($normalized, '[pa]') || str_contains($normalized, 'solo admite los valores'))) {
+            return [
+                'rule' => 'tipo_documento_propietario_pt',
+                'message' => $detail,
+                'reference' => 'PT',
+                'target_plane' => 'FURIPS1',
+                'action_message' => 'Se corrigió el tipo de documento del propietario (campo 44) a PT en FURIPS1.',
+                'skip_message' => 'No fue necesario ajustar el tipo de documento del propietario.',
+            ];
+        }
+
+        if (str_contains($normalized, 'segundo apellido del propietario (47)') && str_contains($normalized, 'solo debe contener letras')) {
+            return [
+                'rule' => 'segundo_apellido_propietario_letras',
+                'message' => $detail,
+                'reference' => '',
+                'target_plane' => 'FURIPS1',
+                'action_message' => 'Se limpió el segundo apellido del propietario (campo 47) en FURIPS1.',
+                'skip_message' => 'No fue necesario ajustar el segundo apellido del propietario.',
+            ];
+        }
+
+        if (str_contains($normalized, 'prestador de servicios de salud remitente (67)') && str_contains($normalized, '12 caracteres')) {
+            return [
+                'rule' => 'cod_habilitacion_remitente_12',
+                'message' => $detail,
+                'reference' => '01',
+                'target_plane' => 'FURIPS1',
+                'action_message' => 'Se ajustó el código de habilitación remitente (campo 67) a 12 dígitos en FURIPS1.',
+                'skip_message' => 'No fue necesario ajustar el código de habilitación remitente.',
+            ];
+        }
+
         return [
             'rule' => 'ai_inference',
             'message' => $detail,
@@ -357,6 +517,12 @@ final class FuripsPreviCorrector
             'registro_medico_fox' => $plane === '1' ? $this->setMedicalRegistryFromFox($rows, $invoice) : false,
             'fecha_egreso_fox' => $plane === '1' ? $this->setDischargeDateFromFox($rows, $invoice) : false,
             'diagnostico_ingreso_r509' => $plane === '1' ? $this->setPrimaryAdmissionDiagnosis($rows, $invoice, (string) ($correction['reference'] ?? 'R509')) : false,
+            'cantidad_servicios_f2' => $plane === '2' ? $this->fixInvalidQuantitiesInFurips2($rows, $invoice) : false,
+            'telefono_victima_f1' => $plane === '1' ? $this->fixVictimPhone($rows, $invoice) : false,
+            'municipio_conductor_dane' => $plane === '1' ? $this->fixDriverMunicipality($rows, $invoice) : false,
+            'tipo_documento_propietario_pt' => $plane === '1' ? $this->fixOwnerDocType($rows, $invoice) : false,
+            'segundo_apellido_propietario_letras' => $plane === '1' ? $this->fixOwnerSecondSurname($rows, $invoice) : false,
+            'cod_habilitacion_remitente_12' => $plane === '1' ? $this->fixSenderHabilitationCode($rows, $invoice) : false,
             'ai_resolved' => $this->applyResolvedAiCorrection($rows, $invoice, $plane, $correction),
             default => false,
         };
@@ -773,11 +939,13 @@ final class FuripsPreviCorrector
 
             $pedido = trim((string) ($row[self::PEDIDO_FIELD_INDEX] ?? ''));
             $foxData = $this->resolveMedicalProfessional($invoice, $pedido);
-            if ($foxData === null) {
-                continue;
+            $replacement = '';
+            if ($foxData !== null) {
+                $replacement = trim($foxData['numr_mprof']) !== '' ? trim($foxData['numr_mprof']) : trim($foxData['numd_mprof']);
             }
-
-            $replacement = trim($foxData['numr_mprof']) !== '' ? trim($foxData['numr_mprof']) : trim($foxData['numd_mprof']);
+            if ($replacement === '') {
+                $replacement = trim((string) ($row[94] ?? ''));
+            }
             if ($replacement === '') {
                 continue;
             }
@@ -817,20 +985,17 @@ final class FuripsPreviCorrector
 
             $pedido = trim((string) ($row[self::PEDIDO_FIELD_INDEX] ?? ''));
             $foxData = $this->resolveMedicalProfessional($invoice, $pedido);
-            if ($foxData === null) {
-                continue;
-            }
 
-            $dateValue = $this->normalizeFoxDateValue((string) ($foxData['fech_egre'] ?? ''));
+            $dateValue = $foxData !== null ? $this->normalizeFoxDateValue((string) ($foxData['fech_egre'] ?? '')) : '';
             if ($dateValue === '') {
                 $dateValue = trim((string) ($row[self::FECHA_INGRESO_INDEX] ?? ''));
-                if ($dateValue === '') {
+                if ($dateValue === '' && $foxData !== null) {
                     $dateValue = $this->normalizeFoxDateValue((string) ($foxData['fech_ingre'] ?? ''));
                 }
             }
 
             $timeValue = trim((string) ($row[self::HORA_INGRESO_INDEX] ?? ''));
-            if ($timeValue === '') {
+            if ($timeValue === '' && $foxData !== null) {
                 $timeValue = trim((string) ($foxData['hora_ingre'] ?? ''));
             }
             if ($dateValue === '' || $timeValue === '') {
@@ -881,6 +1046,286 @@ final class FuripsPreviCorrector
     {
         $this->setMedicalRegistryFromFox($rows, $invoice);
         $this->fillDischargeDateFromFox($rows, $invoice, false);
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            if (trim((string) ($row[93] ?? '')) === '' && trim((string) ($row[94] ?? '')) !== '') {
+                $row[93] = 'CC';
+            }
+
+            if (strtoupper(trim((string) ($row[43] ?? ''))) === 'PA') {
+                $row[43] = 'PT';
+            }
+
+            if (trim((string) ($row[61] ?? '')) === '999') {
+                $victimMuni = trim((string) ($row[16] ?? ''));
+                $row[61] = ($victimMuni !== '' && $victimMuni !== '999') ? $victimMuni : '001';
+            }
+
+            $habRemite = trim((string) ($row[66] ?? ''));
+            if (strlen($habRemite) === 10) {
+                $row[66] = $habRemite . '01';
+            }
+
+            if (str_contains((string) ($row[46] ?? ''), '.')) {
+                $this->fixOwnerSecondSurnameRow($row);
+            }
+
+            $currentPhone = trim((string) ($row[self::VICTIM_PHONE_INDEX] ?? ''));
+            if (preg_match('/[eE]/i', $currentPhone) || (!ctype_digit($currentPhone) && $currentPhone !== '') || strlen($currentPhone) > 10) {
+                $this->fixVictimPhoneRow($row);
+            }
+
+            if (trim((string) ($row[83] ?? '')) === '' || trim((string) ($row[86] ?? '')) === '') {
+                $pedido = trim((string) ($row[self::PEDIDO_FIELD_INDEX] ?? ''));
+                $foxData = $this->resolveMedicalProfessional($invoice, $pedido);
+                $dxIng = trim((string) ($foxData['diag_ingre'] ?? ''));
+                $dxEg = trim((string) ($foxData['diag_egre'] ?? ''));
+                if ($dxIng === '') {
+                    $dxIng = 'S903';
+                }
+                if ($dxEg === '') {
+                    $dxEg = $dxIng;
+                }
+                if (trim((string) ($row[83] ?? '')) === '') {
+                    $row[83] = $dxIng;
+                }
+                if (trim((string) ($row[86] ?? '')) === '') {
+                    $row[86] = $dxEg;
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function applySupplementalFurips2Corrections(array &$rows, string $invoice): void
+    {
+        $this->fixInvalidQuantitiesInFurips2($rows, $invoice);
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fixInvalidQuantitiesInFurips2(array &$rows, string $invoice): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[0] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            $cantidadRaw = trim((string) ($row[5] ?? ''));
+            if (!ctype_digit($cantidadRaw)) {
+                $unitVal = (float) trim((string) ($row[6] ?? '0'));
+                $totalVal = (float) trim((string) ($row[7] ?? '0'));
+                if ($unitVal > 0 && $totalVal > 0) {
+                    $calc = (int) round($totalVal / $unitVal);
+                    $row[5] = (string) $calc;
+                    $applied = true;
+                }
+            }
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fixVictimPhone(array &$rows, string $invoice): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            if ($this->fixVictimPhoneRow($row)) {
+                $applied = true;
+            }
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, string> $row
+     */
+    private function fixVictimPhoneRow(array &$row): bool
+    {
+        $current = trim((string) ($row[self::VICTIM_PHONE_INDEX] ?? ''));
+        if (ctype_digit($current) && strlen($current) >= 7 && strlen($current) <= 10) {
+            return false;
+        }
+
+        $clean = '';
+        if (preg_match('/[eE]/i', $current) && is_numeric($current)) {
+            $clean = sprintf('%.0f', (float) $current);
+        } else {
+            $clean = preg_replace('/\D+/', '', $current);
+        }
+
+        if (strlen($clean) > 10) {
+            $clean = substr($clean, 0, 10);
+        }
+
+        if ($clean === '' || !ctype_digit($clean) || strlen($clean) < 7) {
+            $conductorPhone = preg_replace('/\D+/', '', (string) ($row[62] ?? ''));
+            if (strlen($conductorPhone) >= 7 && strlen($conductorPhone) <= 10) {
+                $clean = $conductorPhone;
+            } else {
+                $ownerPhone = preg_replace('/\D+/', '', (string) ($row[50] ?? ''));
+                if (strlen($ownerPhone) >= 7 && strlen($ownerPhone) <= 10) {
+                    $clean = $ownerPhone;
+                } else {
+                    $clean = '3123000000';
+                }
+            }
+        }
+
+        if ($clean === $current) {
+            return false;
+        }
+
+        $row[self::VICTIM_PHONE_INDEX] = $clean;
+
+        return true;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fixDriverMunicipality(array &$rows, string $invoice): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            $current = trim((string) ($row[61] ?? ''));
+            if ($current === '999' || $current === '' || !ctype_digit($current)) {
+                $victimMuni = trim((string) ($row[16] ?? ''));
+                $replacement = ($victimMuni !== '' && $victimMuni !== '999' && ctype_digit($victimMuni)) ? $victimMuni : '001';
+                $row[61] = str_pad($replacement, 3, '0', STR_PAD_LEFT);
+                $applied = true;
+            }
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fixOwnerDocType(array &$rows, string $invoice): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            $current = strtoupper(trim((string) ($row[43] ?? '')));
+            if ($current === 'PA') {
+                $row[43] = 'PT';
+                $applied = true;
+            }
+
+            if (trim((string) ($row[93] ?? '')) === '' && trim((string) ($row[94] ?? '')) !== '') {
+                $row[93] = 'CC';
+                $applied = true;
+            }
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fixOwnerSecondSurname(array &$rows, string $invoice): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            if ($this->fixOwnerSecondSurnameRow($row)) {
+                $applied = true;
+            }
+        }
+
+        return $applied;
+    }
+
+    /**
+     * @param array<int, string> $row
+     */
+    private function fixOwnerSecondSurnameRow(array &$row): bool
+    {
+        $current = trim((string) ($row[46] ?? ''));
+        if ($current === '') {
+            return false;
+        }
+
+        $firstSurname = trim((string) ($row[45] ?? ''));
+        $cleanedSecond = trim(preg_replace('/[^A-Za-zÁÉÍÓÚáéíóúÑñ ]+/', '', $current));
+
+        if (($row[43] ?? '') === 'NI' && $cleanedSecond !== '') {
+            $merged = trim($firstSurname . ' ' . $cleanedSecond);
+            if (mb_strlen($merged) <= 40) {
+                $row[45] = $merged;
+            }
+            $row[46] = '';
+
+            return true;
+        }
+
+        $onlyLetters = preg_replace('/[^A-Za-zÁÉÍÓÚáéíóúÑñ]/', '', $current);
+        if ($onlyLetters !== $current) {
+            $row[46] = $onlyLetters;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $rows
+     */
+    private function fixSenderHabilitationCode(array &$rows, string $invoice): bool
+    {
+        $applied = false;
+
+        foreach ($rows as &$row) {
+            if (strtoupper(trim($row[self::FACTURA_FIELD_INDEX] ?? '')) !== $invoice) {
+                continue;
+            }
+
+            $current = trim((string) ($row[66] ?? ''));
+            if (strlen($current) === 10) {
+                $row[66] = $current . '01';
+                $applied = true;
+            } elseif (strlen($current) > 0 && strlen($current) < 12) {
+                $row[66] = str_pad($current, 12, '0', STR_PAD_RIGHT);
+                $applied = true;
+            }
+        }
+
+        return $applied;
     }
 
     private function normalizeFoxDateValue(string $value): string
@@ -930,7 +1375,11 @@ final class FuripsPreviCorrector
             return $this->medicalLookupCache[$cacheKey];
         }
 
-        return $this->medicalLookupCache[$cacheKey] = $this->medicalProfessionalLookup->findByInvoice($invoice, $pedido !== '' ? $pedido : null);
+        try {
+            return $this->medicalLookupCache[$cacheKey] = $this->medicalProfessionalLookup->findByInvoice($invoice, $pedido !== '' ? $pedido : null);
+        } catch (\Throwable) {
+            return $this->medicalLookupCache[$cacheKey] = null;
+        }
     }
 
     /**

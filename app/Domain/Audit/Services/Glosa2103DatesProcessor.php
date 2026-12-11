@@ -64,8 +64,89 @@ final class Glosa2103DatesProcessor
      */
     public function process(GlosaRecord $glosa, array $furips1Rows): array
     {
-        $parsed = $this->parseAnnotation($glosa->descripcion);
         $rowsOut = array_map(static fn (array $row): array => array_values($row), $furips1Rows);
+        $rowIndex = $this->findFurips1RowIndex($rowsOut, $glosa->factura);
+        $desc = mb_strtoupper($glosa->descripcion);
+
+        // Soporte para inconsistencias generales de la glosa 2103
+        if ($rowIndex !== null) {
+            // Placa de vehículo (ej: FECR360105 DOK65K vs DOK65G)
+            if (str_contains($desc, 'PLACA') && preg_match('/(?:FISIC[OA]S?\s+PLACA\s+|PLACA\s+FISIC[OA]\s*:?\s*)([A-Z0-9]{5,7})/i', $desc, $m)) {
+                $placaAnt = $rowsOut[$rowIndex][29] ?? '';
+                $placaNueva = mb_strtoupper(trim($m[1]));
+                $rowsOut[$rowIndex][29] = $placaNueva;
+
+                return [
+                    'rows' => $rowsOut,
+                    'estado' => 'SUBSANADO_FIRME',
+                    'campo_objetivo' => 'placa_vehiculo',
+                    'fecha_actual_detectada' => $placaAnt,
+                    'fecha_nueva' => $placaNueva,
+                    'motivo' => sprintf('Placa corregida a %s según soporte físico', $placaNueva),
+                    'confianza' => 'alta',
+                    'fecha_anterior_furips1' => $placaAnt,
+                    'fecha_nueva_furips1' => $placaNueva,
+                ];
+            }
+
+            // Condición de víctima (ej: FECR360168 PEATON vs CICLISTA)
+            if (str_contains($desc, 'CONDICION') && str_contains($desc, 'PEATON')) {
+                $condAnt = $rowsOut[$rowIndex][18] ?? '';
+                $rowsOut[$rowIndex][18] = '1'; // 1 = Peatón
+
+                return [
+                    'rows' => $rowsOut,
+                    'estado' => 'SUBSANADO_FIRME',
+                    'campo_objetivo' => 'condicion_victima',
+                    'fecha_actual_detectada' => $condAnt,
+                    'fecha_nueva' => '1',
+                    'motivo' => 'Condición de víctima corregida a Peatón (1) según soporte',
+                    'confianza' => 'alta',
+                    'fecha_anterior_furips1' => $condAnt,
+                    'fecha_nueva_furips1' => '1',
+                ];
+            }
+
+            // Póliza (ej: FERR2374 13063262006400)
+            if (str_contains($desc, 'POLIZA') && preg_match('/(?:FISIC[OA]\s*:?\s*)([0-9]{10,20})/i', $desc, $m)) {
+                $polAnt = $rowsOut[$rowIndex][32] ?? '';
+                $polNueva = trim($m[1]);
+                $rowsOut[$rowIndex][32] = $polNueva;
+
+                return [
+                    'rows' => $rowsOut,
+                    'estado' => 'SUBSANADO_FIRME',
+                    'campo_objetivo' => 'numero_poliza_soat',
+                    'fecha_actual_detectada' => $polAnt,
+                    'fecha_nueva' => $polNueva,
+                    'motivo' => sprintf('Póliza corregida a %s según soporte físico', $polNueva),
+                    'confianza' => 'alta',
+                    'fecha_anterior_furips1' => $polAnt,
+                    'fecha_nueva_furips1' => $polNueva,
+                ];
+            }
+
+            // Fecha de evento (ej: FECR357900 14/01/2026)
+            if ((str_contains($desc, 'FECHA DEL EVENTO') || str_contains($desc, 'EVENTO CATASTROFICO')) && preg_match('/(?:REFIERE\s+FECHA\s+DEL\s+EVENTO\s+|FISIC[OA]\s*:?\s*)([0-9]{2}[\/\-][0-9]{2}[\/\-][0-9]{4})/i', $desc, $m)) {
+                $fecAnt = $rowsOut[$rowIndex][22] ?? '';
+                $fecNueva = str_replace('-', '/', trim($m[1]));
+                $rowsOut[$rowIndex][22] = $fecNueva;
+
+                return [
+                    'rows' => $rowsOut,
+                    'estado' => 'SUBSANADO_FIRME',
+                    'campo_objetivo' => 'fecha_ocurrencia_evento',
+                    'fecha_actual_detectada' => $fecAnt,
+                    'fecha_nueva' => $fecNueva,
+                    'motivo' => sprintf('Fecha de evento corregida a %s según soporte físico', $fecNueva),
+                    'confianza' => 'alta',
+                    'fecha_anterior_furips1' => $fecAnt,
+                    'fecha_nueva_furips1' => $fecNueva,
+                ];
+            }
+        }
+
+        $parsed = $this->parseAnnotation($glosa->descripcion);
 
         if ($parsed === null) {
             return [
@@ -74,7 +155,7 @@ final class Glosa2103DatesProcessor
                 'campo_objetivo' => null,
                 'fecha_actual_detectada' => null,
                 'fecha_nueva' => null,
-                'motivo' => 'La glosa 2103 no corresponde a fecha de ingreso/egreso de FURIPS1.',
+                'motivo' => 'La glosa 2103 no corresponde a campos subsanables automáticos de FURIPS1.',
                 'confianza' => 'alta',
                 'fecha_anterior_furips1' => null,
                 'fecha_nueva_furips1' => null,
@@ -87,7 +168,6 @@ final class Glosa2103DatesProcessor
         $fechaNuevaFurips1 = null;
 
         if ($parsed['estado'] === 'SUBSANADO_FIRME' && is_string($campoObjetivo) && isset(self::FIELD_TO_INDEX[$campoObjetivo]) && is_string($fechaNuevaIso) && $fechaNuevaIso !== '') {
-            $rowIndex = $this->findFurips1RowIndex($rowsOut, $glosa->factura);
             if ($rowIndex !== null) {
                 $fieldIndex = self::FIELD_TO_INDEX[$campoObjetivo];
                 $fechaAnterior = $this->parser->field($rowsOut[$rowIndex], $fieldIndex);
